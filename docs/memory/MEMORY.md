@@ -1,2 +1,3 @@
 - [Project overview](project_overview.md) — .NET CLI photo pipeline from Google Takeout, spec at docs/plan.md
 - [User preferences](user_preferences.md) — Prefers .NET/C#, SOLID, pragmatic, powerful machine
+- [Commits](../../.claude/projects/C--Personal-Projects-snap-stack/memory/feedback_commits.md) — User handles git commits themselves, don't commit on their behalf
