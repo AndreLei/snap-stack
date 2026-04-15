@@ -1,0 +1,2 @@
+- [Project overview](project_overview.md) — .NET CLI photo pipeline from Google Takeout, spec at docs/plan.md
+- [User preferences](user_preferences.md) — Prefers .NET/C#, SOLID, pragmatic, powerful machine
