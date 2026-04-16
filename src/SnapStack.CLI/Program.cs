@@ -10,6 +10,9 @@ app.Configure(config =>
     config.AddCommand<ImportCommand>("import")
         .WithDescription("Import photos from a Google Takeout export folder");
 
+    config.AddCommand<OrganizeCommand>("organize")
+        .WithDescription("Organize imported photos into albums by location and date");
+
     config.AddCommand<StatusCommand>("status")
         .WithDescription("Show current processing status");
 });

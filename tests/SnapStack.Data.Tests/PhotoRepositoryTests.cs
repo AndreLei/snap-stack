@@ -115,6 +115,22 @@ public class PhotoRepositoryTests : IDisposable
         Assert.Equal(10, count[PhotoStatus.Imported]);
     }
 
+    [Fact]
+    public async Task UpdateRangeAsync_UpdatesMultiplePhotos()
+    {
+        var photo1 = CreatePhoto("a.jpg", "hash1");
+        var photo2 = CreatePhoto("b.jpg", "hash2");
+        await _repo.AddAsync(photo1);
+        await _repo.AddAsync(photo2);
+
+        photo1.Status = PhotoStatus.Organized;
+        photo2.Status = PhotoStatus.Organized;
+        await _repo.UpdateRangeAsync([photo1, photo2]);
+
+        var organized = await _repo.GetByStatusAsync(PhotoStatus.Organized);
+        Assert.Equal(2, organized.Count);
+    }
+
     private static PhotoRecord CreatePhoto(string fileName, string hash) => new()
     {
         Id = Guid.NewGuid(),

@@ -25,6 +25,7 @@
     <ProjectReference Include="..\..\src\SnapStack.Import\SnapStack.Import.csproj" />
     <ProjectReference Include="..\..\src\SnapStack.Core\SnapStack.Core.csproj" />
     <ProjectReference Include="..\..\src\SnapStack.Data\SnapStack.Data.csproj" />
+    <ProjectReference Include="..\..\src\SnapStack.Organize\SnapStack.Organize.csproj" />
   </ItemGroup>
 
 </Project>

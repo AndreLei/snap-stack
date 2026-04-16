@@ -4,6 +4,7 @@
     <ProjectReference Include="..\SnapStack.Core\SnapStack.Core.csproj" />
     <ProjectReference Include="..\SnapStack.Data\SnapStack.Data.csproj" />
     <ProjectReference Include="..\SnapStack.Import\SnapStack.Import.csproj" />
+    <ProjectReference Include="..\SnapStack.Organize\SnapStack.Organize.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,4 +1,4 @@
-namespace SnapStack.Import.Geocoding;
+namespace SnapStack.Organize.Geocoding;
 
 public readonly record struct GeoNameEntry(
     string City,

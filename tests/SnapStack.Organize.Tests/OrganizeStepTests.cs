@@ -1,0 +1,131 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using SnapStack.Core.Configuration;
+using SnapStack.Core.Geocoding;
+using SnapStack.Core.Models;
+using SnapStack.Core.Pipeline;
+using SnapStack.Data;
+using SnapStack.Data.Repositories;
+using SnapStack.Organize.Grouping;
+
+namespace SnapStack.Organize.Tests;
+
+public class OrganizeStepTests : IDisposable
+{
+    private readonly SqliteConnection _connection;
+    private readonly SnapStackDbContext _db;
+    private readonly ServiceProvider _serviceProvider;
+
+    public OrganizeStepTests()
+    {
+        _connection = new SqliteConnection("DataSource=:memory:");
+        _connection.Open();
+
+        var dbOptions = new DbContextOptionsBuilder<SnapStackDbContext>()
+            .UseSqlite(_connection)
+            .Options;
+        _db = new SnapStackDbContext(dbOptions);
+        _db.Database.EnsureCreated();
+
+        var services = new ServiceCollection();
+        services.AddSingleton(_db);
+        services.AddSingleton<IPhotoRepository>(new PhotoRepository(_db));
+        services.AddSingleton<IGroupingStrategy>(new CountryCityGroupingStrategy());
+        services.AddSingleton<IReverseGeocoder>(new FakeGeocoder());
+        _serviceProvider = services.BuildServiceProvider();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SetsOutputPathAndStatus()
+    {
+        var photo = CreatePhoto(latitude: 41.39, longitude: 2.16, dateTaken: new DateTime(2024, 3, 15));
+        _db.Photos.Add(photo);
+        await _db.SaveChangesAsync();
+
+        var step = new OrganizeStep();
+        await step.ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var updated = await _db.Photos.FindAsync(photo.Id);
+        Assert.Equal(PhotoStatus.Organized, updated!.Status);
+        Assert.NotNull(updated.OutputPath);
+        Assert.Contains("Barcelona", updated.OutputPath);
+        Assert.Contains("2024-03-15", updated.OutputPath);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SkipsNonImportedPhotos()
+    {
+        var photo = CreatePhoto(latitude: 41.39, longitude: 2.16, dateTaken: new DateTime(2024, 3, 15));
+        photo.Status = PhotoStatus.Organized;
+        _db.Photos.Add(photo);
+        await _db.SaveChangesAsync();
+
+        var step = new OrganizeStep();
+        await step.ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var result = await _db.Photos.FindAsync(photo.Id);
+        Assert.Null(result!.OutputPath);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_GeocodesFillsCountryAndCity()
+    {
+        var photo = CreatePhoto(latitude: 41.39, longitude: 2.16, dateTaken: new DateTime(2024, 3, 15));
+        _db.Photos.Add(photo);
+        await _db.SaveChangesAsync();
+
+        var step = new OrganizeStep();
+        await step.ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var updated = await _db.Photos.FindAsync(photo.Id);
+        Assert.Equal("ES", updated!.Country);
+        Assert.Equal("Barcelona", updated.City);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_NoGpsData_SetsUnknownLocation()
+    {
+        var photo = CreatePhoto(latitude: null, longitude: null, dateTaken: new DateTime(2024, 3, 15));
+        _db.Photos.Add(photo);
+        await _db.SaveChangesAsync();
+
+        var step = new OrganizeStep();
+        await step.ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var updated = await _db.Photos.FindAsync(photo.Id);
+        Assert.Equal(PhotoStatus.Organized, updated!.Status);
+        Assert.Contains("Unknown Location", updated.OutputPath!);
+    }
+
+    private static PhotoRecord CreatePhoto(double? latitude, double? longitude, DateTime? dateTaken) => new()
+    {
+        Id = Guid.NewGuid(),
+        OriginalPath = "/test/photo.jpg",
+        FileName = "photo.jpg",
+        FileHash = Guid.NewGuid().ToString(),
+        Latitude = latitude,
+        Longitude = longitude,
+        DateTaken = dateTaken,
+        Status = PhotoStatus.Imported
+    };
+
+    private PipelineContext CreateContext() => new()
+    {
+        Options = new SnapStackOptions { DatabasePath = ":memory:" },
+        Services = _serviceProvider
+    };
+
+    public void Dispose()
+    {
+        _serviceProvider.Dispose();
+        _db.Dispose();
+        _connection.Dispose();
+    }
+
+    private class FakeGeocoder : IReverseGeocoder
+    {
+        public (string City, string CountryCode)? Lookup(double latitude, double longitude)
+            => ("Barcelona", "ES");
+    }
+}

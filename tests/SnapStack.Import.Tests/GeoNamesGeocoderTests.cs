@@ -1,4 +1,4 @@
-using SnapStack.Import.Geocoding;
+using SnapStack.Organize.Geocoding;
 
 namespace SnapStack.Import.Tests;
 

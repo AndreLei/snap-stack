@@ -36,6 +36,12 @@ public class PhotoRepository : IPhotoRepository
         await _db.SaveChangesAsync(ct);
     }
 
+    public async Task UpdateRangeAsync(IEnumerable<PhotoRecord> photos, CancellationToken ct = default)
+    {
+        _db.Photos.UpdateRange(photos);
+        await _db.SaveChangesAsync(ct);
+    }
+
     public async Task<Dictionary<PhotoStatus, int>> GetCountByStatusAsync(CancellationToken ct = default)
         => await _db.Photos
             .GroupBy(p => p.Status)

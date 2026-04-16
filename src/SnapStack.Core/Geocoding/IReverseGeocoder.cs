@@ -1,4 +1,4 @@
-namespace SnapStack.Import.Geocoding;
+namespace SnapStack.Core.Geocoding;
 
 public interface IReverseGeocoder
 {
