@@ -16,6 +16,9 @@ obj/
 data/geonames/*.txt
 data/geonames/*.zip
 
+## Worktrees
+.worktrees/
+
 ## OS
 Thumbs.db
 .DS_Store
