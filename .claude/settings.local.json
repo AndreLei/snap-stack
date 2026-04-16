@@ -6,7 +6,8 @@
       "Bash(dotnet test:*)",
       "Bash(dotnet csharp:*)",
       "Bash(dotnet restore:*)",
-      "Bash(dotnet run:*)"
+      "Bash(dotnet run:*)",
+      "Bash(dotnet sln:*)"
     ]
   }
 }

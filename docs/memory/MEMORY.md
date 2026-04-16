@@ -1,4 +1,5 @@
 - [Project overview](project_overview.md) — .NET CLI photo pipeline from Google Takeout, spec at docs/plan.md
-- [Phase 1 progress](phase1_progress.md) — Complete (27 tests passing, CLI working). Phase 2 (Organize + Dedup) not started.
+- [Phase 1 progress](phase1_progress.md) — Complete (28 tests passing, CLI working).
+- [Phase 2 progress](phase2_progress.md) — In progress. Tasks 1-7 done (46 tests), Task 8 next (DuplicateDetector + Resolver).
 - [User preferences](user_preferences.md) — Prefers .NET/C#, SOLID, pragmatic, powerful machine
 - [Commits](../../.claude/projects/C--Personal-Projects-snap-stack/memory/feedback_commits.md) — User handles git commits themselves, don't commit on their behalf
