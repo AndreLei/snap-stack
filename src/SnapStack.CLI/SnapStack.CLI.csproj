@@ -5,6 +5,7 @@
     <ProjectReference Include="..\SnapStack.Data\SnapStack.Data.csproj" />
     <ProjectReference Include="..\SnapStack.Import\SnapStack.Import.csproj" />
     <ProjectReference Include="..\SnapStack.Organize\SnapStack.Organize.csproj" />
+    <ProjectReference Include="..\SnapStack.Deduplicate\SnapStack.Deduplicate.csproj" />
   </ItemGroup>
 
   <ItemGroup>

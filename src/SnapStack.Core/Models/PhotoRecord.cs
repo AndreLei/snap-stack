@@ -11,6 +11,7 @@ public class PhotoRecord
     public string? Country { get; set; }
     public string? City { get; set; }
     public required string FileHash { get; set; }
+    public long FileSize { get; set; }
     public string? PerceptualHash { get; set; }
     public Guid? DuplicateGroupId { get; set; }
     public bool IsPreferred { get; set; } = true;

@@ -44,6 +44,7 @@ public class ImportStep : IPipelineStep
                 OriginalPath = Path.GetFullPath(filePath),
                 FileName = Path.GetFileName(filePath),
                 FileHash = fileHash,
+                FileSize = new FileInfo(filePath).Length,
                 DateTaken = metadata?.DateTaken,
                 Latitude = metadata?.Latitude,
                 Longitude = metadata?.Longitude,

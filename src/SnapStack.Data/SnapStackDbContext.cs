@@ -14,7 +14,7 @@ public class SnapStackDbContext : DbContext
         modelBuilder.Entity<PhotoRecord>(entity =>
         {
             entity.HasKey(p => p.Id);
-            entity.HasIndex(p => p.FileHash).IsUnique();
+            entity.HasIndex(p => p.FileHash);
             entity.HasIndex(p => p.OriginalPath);
             entity.HasIndex(p => p.Status);
             entity.HasIndex(p => p.DuplicateGroupId);

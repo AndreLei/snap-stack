@@ -13,6 +13,9 @@ app.Configure(config =>
     config.AddCommand<OrganizeCommand>("organize")
         .WithDescription("Organize imported photos into albums by location and date");
 
+    config.AddCommand<DeduplicateCommand>("deduplicate")
+        .WithDescription("Detect and group duplicate photos");
+
     config.AddCommand<StatusCommand>("status")
         .WithDescription("Show current processing status");
 });
