@@ -7,7 +7,7 @@ public static class DuplicateDetector
 {
     private static readonly TimeSpan TimeWindow = TimeSpan.FromHours(1);
 
-    public static List<List<PhotoRecord>> FindExactDuplicates(List<PhotoRecord> photos)
+    public static List<List<PhotoRecord>> FindExactDuplicates(IEnumerable<PhotoRecord> photos)
     {
         return photos
             .GroupBy(p => p.FileHash)
@@ -16,48 +16,56 @@ public static class DuplicateDetector
             .ToList();
     }
 
-    public static List<List<PhotoRecord>> FindNearDuplicates(List<PhotoRecord> photos, int maxHammingDistance)
+    /// <summary>
+    /// Dated photos are only compared within <see cref="TimeWindow"/> of each other (by UTC capture time);
+    /// undated photos are only compared with other undated photos.
+    /// </summary>
+    public static List<List<PhotoRecord>> FindNearDuplicates(IEnumerable<PhotoRecord> photos, int maxHammingDistance)
     {
-        var withHash = photos.Where(p => p.PerceptualHash is not null).ToList();
-        if (withHash.Count == 0) return [];
+        var withHash = photos.Where(p => p.PerceptualHash.HasValue).ToList();
 
-        var visited = new HashSet<Guid>();
-        var groups = new List<List<PhotoRecord>>();
+        var dated = withHash
+            .Where(p => p.DateTakenUtc.HasValue)
+            .OrderBy(p => p.DateTakenUtc)
+            .ThenBy(p => p.OriginalPath, StringComparer.Ordinal)
+            .ToList();
+        var undated = withHash
+            .Where(p => !p.DateTakenUtc.HasValue)
+            .OrderBy(p => p.OriginalPath, StringComparer.Ordinal)
+            .ToList();
 
-        // Greedy single-pivot: each group anchors on the first unvisited photo; non-transitive by design.
-        for (var i = 0; i < withHash.Count; i++)
+        return [.. GroupGreedy(dated, maxHammingDistance, TimeWindow), .. GroupGreedy(undated, maxHammingDistance, window: null)];
+    }
+
+    // Greedy single-pivot: each group anchors on the first unvisited photo; non-transitive by design.
+    // Input is time-sorted, so the inner loop stops at the window edge: O(n·k) instead of O(n²).
+    private static IEnumerable<List<PhotoRecord>> GroupGreedy(List<PhotoRecord> sorted, int maxHammingDistance, TimeSpan? window)
+    {
+        var visited = new bool[sorted.Count];
+
+        for (var i = 0; i < sorted.Count; i++)
         {
-            if (visited.Contains(withHash[i].Id)) continue;
+            if (visited[i]) continue;
+            visited[i] = true;
 
-            var group = new List<PhotoRecord> { withHash[i] };
-            visited.Add(withHash[i].Id);
+            var pivot = sorted[i];
+            var pivotHash = (ulong)pivot.PerceptualHash!.Value;
+            var group = new List<PhotoRecord> { pivot };
 
-            for (var j = i + 1; j < withHash.Count; j++)
+            for (var j = i + 1; j < sorted.Count; j++)
             {
-                if (visited.Contains(withHash[j].Id)) continue;
-                if (!IsWithinTimeWindow(withHash[i], withHash[j])) continue;
+                if (window.HasValue && sorted[j].DateTakenUtc - pivot.DateTakenUtc > window) break;
+                if (visited[j]) continue;
 
-                var distance = PerceptualHasher.HammingDistance(
-                    withHash[i].PerceptualHash!, withHash[j].PerceptualHash!);
-
-                if (distance <= maxHammingDistance)
+                if (PerceptualHasher.HammingDistance(pivotHash, (ulong)sorted[j].PerceptualHash!.Value) <= maxHammingDistance)
                 {
-                    group.Add(withHash[j]);
-                    visited.Add(withHash[j].Id);
+                    group.Add(sorted[j]);
+                    visited[j] = true;
                 }
             }
 
             if (group.Count > 1)
-                groups.Add(group);
+                yield return group;
         }
-
-        return groups;
-    }
-
-    private static bool IsWithinTimeWindow(PhotoRecord a, PhotoRecord b)
-    {
-        if (!a.DateTaken.HasValue && !b.DateTaken.HasValue) return true;
-        if (!a.DateTaken.HasValue || !b.DateTaken.HasValue) return false;
-        return Math.Abs((a.DateTaken.Value - b.DateTaken.Value).TotalHours) <= TimeWindow.TotalHours;
     }
 }

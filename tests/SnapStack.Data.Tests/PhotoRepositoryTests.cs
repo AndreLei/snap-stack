@@ -27,34 +27,32 @@ public class PhotoRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task AddAsync_InsertsPhotoRecord()
+    public async Task AddRangeAsync_InsertsMoreThanOneBatch()
     {
-        var photo = CreatePhoto("photo1.jpg", "abc123");
+        var photos = Enumerable.Range(1, 1_234)
+            .Select(i => CreatePhoto($"photo{i}.jpg", $"hash{i}"))
+            .ToList();
 
-        await _repo.AddAsync(photo);
+        await _repo.AddRangeAsync(photos);
 
-        var result = await _repo.GetByIdAsync(photo.Id);
-        Assert.NotNull(result);
-        Assert.Equal("photo1.jpg", result.FileName);
+        var summary = await _repo.GetSummaryAsync();
+        Assert.Equal(1_234, summary.CountOf(PhotoStatus.Imported));
     }
 
     [Fact]
-    public async Task ExistsByHashAsync_ReturnsTrueForExistingHash()
+    public async Task AddRangeAsync_DoesNotLeaveEntitiesTracked()
     {
-        var photo = CreatePhoto("photo1.jpg", "abc123");
-        await _repo.AddAsync(photo);
+        await _repo.AddRangeAsync([CreatePhoto("a.jpg", "h1"), CreatePhoto("b.jpg", "h2")]);
 
-        var exists = await _repo.ExistsByHashAsync("abc123");
-
-        Assert.True(exists);
+        Assert.Empty(_db.ChangeTracker.Entries());
     }
 
     [Fact]
-    public async Task ExistsByHashAsync_ReturnsFalseForMissingHash()
+    public async Task AddRangeAsync_SameHashDifferentPath_BothStored()
     {
-        var exists = await _repo.ExistsByHashAsync("nonexistent");
+        await _repo.AddRangeAsync([CreatePhoto("a.jpg", "same"), CreatePhoto("b.jpg", "same")]);
 
-        Assert.False(exists);
+        Assert.Equal(2, (await _repo.GetSummaryAsync()).Total);
     }
 
     [Fact]
@@ -63,8 +61,7 @@ public class PhotoRepositoryTests : IDisposable
         var photo1 = CreatePhoto("a.jpg", "hash1");
         var photo2 = CreatePhoto("b.jpg", "hash2");
         photo2.Status = PhotoStatus.Organized;
-        await _repo.AddAsync(photo1);
-        await _repo.AddAsync(photo2);
+        await _repo.AddRangeAsync([photo1, photo2]);
 
         var imported = await _repo.GetByStatusAsync(PhotoStatus.Imported);
 
@@ -73,62 +70,100 @@ public class PhotoRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateAsync_PersistsChanges()
+    public async Task GetByStatusesAsync_ReturnsAllRequestedStatuses()
     {
-        var photo = CreatePhoto("a.jpg", "hash1");
-        await _repo.AddAsync(photo);
-
-        photo.Country = "Spain";
-        photo.City = "Barcelona";
-        await _repo.UpdateAsync(photo);
-
-        var result = await _repo.GetByIdAsync(photo.Id);
-        Assert.Equal("Spain", result!.Country);
-        Assert.Equal("Barcelona", result.City);
-    }
-
-    [Fact]
-    public async Task GetCountByStatusAsync_ReturnsCorrectCounts()
-    {
-        await _repo.AddAsync(CreatePhoto("a.jpg", "h1"));
-        await _repo.AddAsync(CreatePhoto("b.jpg", "h2"));
-        var organized = CreatePhoto("c.jpg", "h3");
+        var imported = CreatePhoto("a.jpg", "h1");
+        var organized = CreatePhoto("b.jpg", "h2");
         organized.Status = PhotoStatus.Organized;
-        await _repo.AddAsync(organized);
+        var deduplicated = CreatePhoto("c.jpg", "h3");
+        deduplicated.Status = PhotoStatus.Deduplicated;
+        await _repo.AddRangeAsync([imported, organized, deduplicated]);
 
-        var counts = await _repo.GetCountByStatusAsync();
+        var result = await _repo.GetByStatusesAsync([PhotoStatus.Organized, PhotoStatus.Deduplicated]);
 
-        Assert.Equal(2, counts[PhotoStatus.Imported]);
-        Assert.Equal(1, counts[PhotoStatus.Organized]);
+        Assert.Equal(["b.jpg", "c.jpg"], result.Select(p => p.FileName).Order());
     }
 
     [Fact]
-    public async Task AddRangeAsync_InsertsMultiplePhotos()
+    public async Task UpdateRangeAsync_PersistsChangesToDetachedPhotos()
     {
-        var photos = Enumerable.Range(1, 10)
-            .Select(i => CreatePhoto($"photo{i}.jpg", $"hash{i}"))
-            .ToList();
+        await _repo.AddRangeAsync([CreatePhoto("a.jpg", "hash1"), CreatePhoto("b.jpg", "hash2")]);
 
-        await _repo.AddRangeAsync(photos);
-
-        var count = await _repo.GetCountByStatusAsync();
-        Assert.Equal(10, count[PhotoStatus.Imported]);
-    }
-
-    [Fact]
-    public async Task UpdateRangeAsync_UpdatesMultiplePhotos()
-    {
-        var photo1 = CreatePhoto("a.jpg", "hash1");
-        var photo2 = CreatePhoto("b.jpg", "hash2");
-        await _repo.AddAsync(photo1);
-        await _repo.AddAsync(photo2);
-
-        photo1.Status = PhotoStatus.Organized;
-        photo2.Status = PhotoStatus.Organized;
-        await _repo.UpdateRangeAsync([photo1, photo2]);
+        var photos = await _repo.GetByStatusAsync(PhotoStatus.Imported);
+        foreach (var photo in photos)
+        {
+            photo.Status = PhotoStatus.Organized;
+            photo.City = "Barcelona";
+        }
+        await _repo.UpdateRangeAsync(photos);
 
         var organized = await _repo.GetByStatusAsync(PhotoStatus.Organized);
         Assert.Equal(2, organized.Count);
+        Assert.All(organized, p => Assert.Equal("Barcelona", p.City));
+    }
+
+    [Fact]
+    public async Task UpdateRangeAsync_WhenSameEntityAlreadyTracked_DoesNotConflict()
+    {
+        var photo = CreatePhoto("a.jpg", "hash1");
+        _db.Photos.Add(photo);
+        await _db.SaveChangesAsync();
+
+        var detached = (await _repo.GetByStatusAsync(PhotoStatus.Imported)).Single();
+        detached.City = "Paris";
+        await _repo.UpdateRangeAsync([detached]);
+
+        Assert.Equal("Paris", (await _repo.GetByStatusAsync(PhotoStatus.Imported)).Single().City);
+    }
+
+    [Fact]
+    public async Task GetOriginalPathsAsync_IsCaseInsensitive()
+    {
+        await _repo.AddRangeAsync([CreatePhoto("Photo.jpg", "h1")]);
+
+        var paths = await _repo.GetOriginalPathsAsync();
+
+        Assert.Contains("/PHOTOS/photo.JPG", paths);
+    }
+
+    [Fact]
+    public async Task GetOutputPathsAsync_ReturnsOnlyAssignedPaths()
+    {
+        var withPath = CreatePhoto("a.jpg", "h1");
+        withPath.OutputPath = "ES/Barcelona/2024-03-15/a.jpg";
+        await _repo.AddRangeAsync([withPath, CreatePhoto("b.jpg", "h2")]);
+
+        var paths = await _repo.GetOutputPathsAsync();
+
+        Assert.Equal(["ES/Barcelona/2024-03-15/a.jpg"], paths);
+    }
+
+    [Fact]
+    public async Task GetSummaryAsync_CountsStatusesDuplicatesAndErrors()
+    {
+        var groupId = Guid.NewGuid();
+        var preferred = CreatePhoto("a.jpg", "h1");
+        preferred.DuplicateGroupId = groupId;
+        var exact = CreatePhoto("b.jpg", "h1");
+        exact.DuplicateGroupId = groupId;
+        exact.DuplicateKind = DuplicateKind.Exact;
+        var similar = CreatePhoto("c.jpg", "h2");
+        similar.DuplicateGroupId = groupId;
+        similar.DuplicateKind = DuplicateKind.Similar;
+        var broken = CreatePhoto("d.jpg", "h3");
+        broken.Status = PhotoStatus.Organized;
+        broken.LastError = "Perceptual hash failed";
+        await _repo.AddRangeAsync([preferred, exact, similar, broken]);
+
+        var summary = await _repo.GetSummaryAsync();
+
+        Assert.Equal(3, summary.CountOf(PhotoStatus.Imported));
+        Assert.Equal(1, summary.CountOf(PhotoStatus.Organized));
+        Assert.Equal(4, summary.Total);
+        Assert.Equal(1, summary.DuplicateGroups);
+        Assert.Equal(1, summary.ExactDuplicates);
+        Assert.Equal(1, summary.SimilarDuplicates);
+        Assert.Equal(1, summary.WithErrors);
     }
 
     private static PhotoRecord CreatePhoto(string fileName, string hash) => new()

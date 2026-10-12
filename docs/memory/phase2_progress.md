@@ -4,6 +4,8 @@ description: Phase 2 (Organize + Deduplicate) complete — 59 tests, all tasks d
 type: project
 ---
 
+> Several decisions below (hex perceptual hash, hardcoded threshold, skip-by-hash import, optional logger) were replaced on 2026-10-11 — see [[scale-hardening]] / `scale_hardening.md`.
+
 Phase 2 (Organize + Deduplicate) is complete on branch `feature/phase2-organize-deduplicate` in worktree `.worktrees/phase2-organize-deduplicate`.
 
 Plan file: `docs/superpowers/plans/2026-04-16-phase2-organize-deduplicate.md`

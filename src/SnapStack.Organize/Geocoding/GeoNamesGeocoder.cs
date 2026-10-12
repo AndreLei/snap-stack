@@ -1,10 +1,15 @@
+using System.Collections.Concurrent;
 using SnapStack.Core.Geocoding;
 
 namespace SnapStack.Organize.Geocoding;
 
 public class GeoNamesGeocoder : IReverseGeocoder
 {
+    // ~1 km cells: photos from the same place share a lookup, which matters because each miss scans every city.
+    private const double CacheCellDegrees = 0.01;
+
     private readonly GeoNameEntry[] _entries;
+    private readonly ConcurrentDictionary<(int Lat, int Lon), (string City, string CountryCode)?> _cache = new();
 
     private GeoNamesGeocoder(GeoNameEntry[] entries) => _entries = entries;
 
@@ -25,16 +30,30 @@ public class GeoNamesGeocoder : IReverseGeocoder
     {
         if (_entries.Length == 0) return null;
 
-        var nearest = _entries[0];
-        var minDist = HaversineDistance(latitude, longitude, nearest.Latitude, nearest.Longitude);
+        var cell = ((int)Math.Round(latitude / CacheCellDegrees), (int)Math.Round(longitude / CacheCellDegrees));
+        return _cache.GetOrAdd(cell, c => FindNearest(c.Lat * CacheCellDegrees, c.Lon * CacheCellDegrees));
+    }
 
-        for (var i = 1; i < _entries.Length; i++)
+    // Equirectangular distance is only used to rank candidates, so it can skip Haversine's trig per city;
+    // it is accurate enough for nearest-city ranking everywhere except right at the poles.
+    private (string City, string CountryCode) FindNearest(double latitude, double longitude)
+    {
+        var cosLat = Math.Cos(latitude * Math.PI / 180.0);
+        var nearest = _entries[0];
+        var minDistance = double.MaxValue;
+
+        foreach (var entry in _entries)
         {
-            var dist = HaversineDistance(latitude, longitude, _entries[i].Latitude, _entries[i].Longitude);
-            if (dist < minDist)
+            var dLat = entry.Latitude - latitude;
+            var dLon = Math.Abs(entry.Longitude - longitude);
+            if (dLon > 180) dLon = 360 - dLon;
+
+            var x = dLon * cosLat;
+            var distance = dLat * dLat + x * x;
+            if (distance < minDistance)
             {
-                minDist = dist;
-                nearest = _entries[i];
+                minDistance = distance;
+                nearest = entry;
             }
         }
 
@@ -56,17 +75,4 @@ public class GeoNamesGeocoder : IReverseGeocoder
             Latitude: lat,
             Longitude: lon);
     }
-
-    private static double HaversineDistance(double lat1, double lon1, double lat2, double lon2)
-    {
-        const double r = 6371.0;
-        var dLat = ToRadians(lat2 - lat1);
-        var dLon = ToRadians(lon2 - lon1);
-        var a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
-                Math.Cos(ToRadians(lat1)) * Math.Cos(ToRadians(lat2)) *
-                Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
-        return r * 2.0 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
-    }
-
-    private static double ToRadians(double degrees) => degrees * Math.PI / 180.0;
 }

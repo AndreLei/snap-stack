@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using SnapStack.Core.Models;
 using SnapStack.Core.Pipeline;
 using SnapStack.Data.Repositories;
@@ -23,46 +25,85 @@ public class ImportStep : IPipelineStep
 
         var repo = context.Services.GetRequiredService<IPhotoRepository>();
         var metadataReaders = context.Services.GetServices<IMetadataReader>().ToList();
+        var logger = context.Services.GetService<ILogger<ImportStep>>() ?? NullLogger<ImportStep>.Instance;
 
-        var imageFiles = Directory.EnumerateFiles(inputPath, "*.*", SearchOption.AllDirectories)
-            .Where(f => SupportedExtensions.Contains(Path.GetExtension(f)));
+        // Skip by path, not content hash: identical copies in different folders (Takeout puts every
+        // album photo in both "Photos from YYYY" and the album) must be stored so Deduplicate can group them.
+        var knownPaths = await repo.GetOriginalPathsAsync(ct);
+        var newFiles = EnumerateImages(inputPath).Where(path => !knownPaths.Contains(path)).ToList();
+        logger.LogInformation("Found {Count} new image files under {InputPath}", newFiles.Count, inputPath);
 
-        foreach (var filePath in imageFiles)
+        await ParallelBatchRunner.RunAsync<string, PhotoRecord>(
+            newFiles,
+            (path, token) => ImportFileAsync(path, metadataReaders, logger, token),
+            (batch, token) => repo.AddRangeAsync(batch, token),
+            new ParallelBatchOptions("Importing", context.Options.MaxParallelism, Progress: context.Progress),
+            ct);
+    }
+
+    private static IEnumerable<string> EnumerateImages(string inputPath)
+    {
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        return Directory.EnumerateFiles(inputPath, "*", options)
+            .Where(f => SupportedExtensions.Contains(Path.GetExtension(f)))
+            .Select(Path.GetFullPath);
+    }
+
+    private static async ValueTask<PhotoRecord?> ImportFileAsync(
+        string filePath, List<IMetadataReader> readers, ILogger logger, CancellationToken ct)
+    {
+        try
         {
-            ct.ThrowIfCancellationRequested();
-
             var fileHash = await FileHasher.ComputeHashAsync(filePath, ct);
+            var metadata = ReadMetadata(filePath, readers, logger);
 
-            if (await repo.ExistsByHashAsync(fileHash, ct))
-                continue;
-
-            var metadata = ReadMetadata(filePath, metadataReaders);
-
-            var photo = new PhotoRecord
+            return new PhotoRecord
             {
                 Id = Guid.NewGuid(),
-                OriginalPath = Path.GetFullPath(filePath),
+                OriginalPath = filePath,
                 FileName = Path.GetFileName(filePath),
                 FileHash = fileHash,
                 FileSize = new FileInfo(filePath).Length,
-                DateTaken = metadata?.DateTaken,
+                // Without a timezone source each date stands in for the other: a UTC-only (sidecar) time may put
+                // late-evening photos in a neighbouring day's album, a local-only (EXIF) time skews dedup windows by the offset.
+                DateTaken = metadata?.DateTaken ?? metadata?.DateTakenUtc,
+                DateTakenUtc = metadata?.DateTakenUtc ?? metadata?.DateTaken,
                 Latitude = metadata?.Latitude,
                 Longitude = metadata?.Longitude,
+                Width = metadata?.Width,
+                Height = metadata?.Height,
                 Status = PhotoStatus.Imported
             };
-
-            await repo.AddAsync(photo, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Skipping {Path}: file could not be read", filePath);
+            return null;
         }
     }
 
-    private static PhotoMetadata? ReadMetadata(string imagePath, List<IMetadataReader> readers)
+    /// <summary>Merges all readers field by field; earlier readers (Takeout JSON) win over later ones (EXIF).</summary>
+    private static PhotoMetadata? ReadMetadata(string imagePath, List<IMetadataReader> readers, ILogger logger)
     {
+        PhotoMetadata? merged = null;
+
         foreach (var reader in readers)
         {
-            var metadata = reader.Read(imagePath);
+            PhotoMetadata? metadata;
+            try
+            {
+                metadata = reader.Read(imagePath);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "{Reader} failed for {Path}; continuing without it", reader.GetType().Name, imagePath);
+                continue;
+            }
+
             if (metadata is not null)
-                return metadata;
+                merged = merged is null ? metadata : merged.MergeWith(metadata);
         }
-        return null;
+
+        return merged;
     }
 }

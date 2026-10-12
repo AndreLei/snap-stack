@@ -57,6 +57,39 @@ public class GeoNamesGeocoderTests : IDisposable
         Assert.Equal("Barcelona", result.Value.City);
     }
 
+    [Fact]
+    public async Task Lookup_AcrossAntimeridian_FindsNearestCity()
+    {
+        var filePath = CreateGeoNamesFile(
+            "2198148	Suva	Suva		-18.14161	178.44149	P	PPLC	FJ						77366				",
+            "4035413	Apia	Apia		-13.83333	-171.76666	P	PPLC	WS						40407				",
+            "2193733	Auckland	Auckland		-36.84853	174.76349	P	PPLA	NZ						417910				"
+        );
+
+        var geocoder = await GeoNamesGeocoder.LoadAsync(filePath);
+
+        // Just east of the 180th meridian: ~220 km from Suva, ~880 km from Apia. Without wrap-around Apia would win.
+        var result = geocoder.Lookup(-17.5, -179.5);
+
+        Assert.Equal("Suva", result!.Value.City);
+    }
+
+    [Fact]
+    public async Task Lookup_PicksNearestAmongNeighbours()
+    {
+        var filePath = CreateGeoNamesFile(
+            "3196359	Ljubljana	Ljubljana		46.05108	14.50513	P	PPLC	SI						284355				",
+            "3195506	Maribor	Maribor		46.55472	15.64667	P	PPLA	SI						111730				",
+            "3186886	Zagreb	Zagreb		45.81444	15.97798	P	PPLC	HR						698966				"
+        );
+
+        var geocoder = await GeoNamesGeocoder.LoadAsync(filePath);
+
+        Assert.Equal("Maribor", geocoder.Lookup(46.5, 15.6)!.Value.City);
+        Assert.Equal("Zagreb", geocoder.Lookup(45.8, 15.9)!.Value.City);
+        Assert.Equal("Ljubljana", geocoder.Lookup(46.0, 14.5)!.Value.City);
+    }
+
     private string CreateGeoNamesFile(params string[] lines)
     {
         var filePath = Path.Combine(_tempDir, "cities.txt");

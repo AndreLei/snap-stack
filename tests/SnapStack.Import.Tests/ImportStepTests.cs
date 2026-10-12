@@ -7,6 +7,9 @@ using SnapStack.Core.Pipeline;
 using SnapStack.Data;
 using SnapStack.Data.Repositories;
 using SnapStack.Import.Metadata;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Metadata.Profiles.Exif;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace SnapStack.Import.Tests;
 
@@ -37,6 +40,7 @@ public class ImportStepTests : IDisposable
         services.AddSingleton(_db);
         services.AddSingleton<IPhotoRepository>(new PhotoRepository(_db));
         services.AddSingleton<IMetadataReader>(new TakeoutJsonReader());
+        services.AddSingleton<IMetadataReader>(new ExifMetadataReader());
         _serviceProvider = services.BuildServiceProvider();
     }
 
@@ -111,6 +115,87 @@ public class ImportStepTests : IDisposable
 
         var count = await _db.Photos.CountAsync();
         Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ExactCopiesInDifferentFolders_AreAllImported()
+    {
+        // Takeout stores album photos twice: in "Photos from YYYY" and in the album folder.
+        var bytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3 };
+        Directory.CreateDirectory(Path.Combine(_inputDir, "Photos from 2024"));
+        Directory.CreateDirectory(Path.Combine(_inputDir, "Trip"));
+        File.WriteAllBytes(Path.Combine(_inputDir, "Photos from 2024", "IMG_1.jpg"), bytes);
+        File.WriteAllBytes(Path.Combine(_inputDir, "Trip", "IMG_1.jpg"), bytes);
+
+        await new ImportStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var photos = await _db.Photos.ToListAsync();
+        Assert.Equal(2, photos.Count);
+        Assert.Single(photos.Select(p => p.FileHash).Distinct());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_UnreadableFile_IsSkippedAndOthersImported()
+    {
+        CreateTestPhoto("good.jpg", null);
+        CreateTestPhoto("locked.jpg", null);
+
+        await using (File.Open(Path.Combine(_inputDir, "locked.jpg"), FileMode.Open, FileAccess.Read, FileShare.None))
+            await new ImportStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var photos = await _db.Photos.ToListAsync();
+        Assert.Equal("good.jpg", Assert.Single(photos).FileName);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_LockedFileIsImportedOnRerun()
+    {
+        CreateTestPhoto("locked.jpg", null);
+
+        await using (File.Open(Path.Combine(_inputDir, "locked.jpg"), FileMode.Open, FileAccess.Read, FileShare.None))
+            await new ImportStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+        await new ImportStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        Assert.Equal(1, await _db.Photos.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SidecarWithoutGps_FallsBackToExifGpsAndDimensions()
+    {
+        var imagePath = Path.Combine(_inputDir, "exif.jpg");
+        using (var image = new Image<Rgba32>(64, 48))
+        {
+            var exif = new ExifProfile();
+            exif.SetValue(ExifTag.GPSLatitude, [new Rational(41, 1), new Rational(23, 1), new Rational(0, 1)]);
+            exif.SetValue(ExifTag.GPSLatitudeRef, "N");
+            exif.SetValue(ExifTag.GPSLongitude, [new Rational(2, 1), new Rational(10, 1), new Rational(0, 1)]);
+            exif.SetValue(ExifTag.GPSLongitudeRef, "E");
+            image.Metadata.ExifProfile = exif;
+            image.SaveAsJpeg(imagePath);
+        }
+        File.WriteAllText(imagePath + ".json", """{ "photoTakenTime": { "timestamp": "1710500000" }, "geoData": { "latitude": 0.0, "longitude": 0.0 } }""");
+
+        await new ImportStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var photo = await _db.Photos.SingleAsync();
+        Assert.InRange(photo.Latitude!.Value, 41.38, 41.39);
+        Assert.InRange(photo.Longitude!.Value, 2.16, 2.17);
+        Assert.Equal(64, photo.Width);
+        Assert.Equal(new DateTime(2024, 3, 15, 10, 53, 20), photo.DateTakenUtc);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SupplementalMetadataSidecar_IsUsed()
+    {
+        var imagePath = Path.Combine(_inputDir, "new.jpg");
+        File.WriteAllBytes(imagePath, [0xFF, 0xD8, 0xFF, 0xE0, 9]);
+        File.WriteAllText(imagePath + ".supplemental-metadata.json", """{ "photoTakenTime": { "timestamp": "1710500000" } }""");
+
+        await new ImportStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var photo = await _db.Photos.SingleAsync();
+        Assert.NotNull(photo.DateTaken);
+        Assert.Equal(photo.DateTaken, photo.DateTakenUtc);
     }
 
     private void CreateTestPhoto(string fileName, string? jsonSidecar)

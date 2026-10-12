@@ -48,13 +48,49 @@ public class ExifMetadataReaderTests : IDisposable
         Assert.True(metadata is null || (metadata.DateTaken is null && metadata.Latitude is null));
     }
 
-    private string CreateTestImageWithExif(string dateTime, double latitude, double longitude)
+    [Fact]
+    public void Read_WithOffsetTimeOriginal_ComputesUtc()
+    {
+        var imagePath = CreateTestImageWithExif("2024:03:15 14:30:00", 41.3851, 2.1734, offset: "+02:00");
+
+        var metadata = new ExifMetadataReader().Read(imagePath);
+
+        Assert.Equal(new DateTime(2024, 3, 15, 14, 30, 0), metadata!.DateTaken);
+        Assert.Equal(new DateTime(2024, 3, 15, 12, 30, 0, DateTimeKind.Utc), metadata.DateTakenUtc);
+    }
+
+    [Fact]
+    public void Read_WithoutOffset_LeavesUtcUnknown()
+    {
+        var imagePath = CreateTestImageWithExif("2024:03:15 14:30:00", 41.3851, 2.1734);
+
+        var metadata = new ExifMetadataReader().Read(imagePath);
+
+        Assert.Null(metadata!.DateTakenUtc);
+    }
+
+    [Fact]
+    public void Read_ReadsImageDimensions()
+    {
+        var imagePath = Path.Combine(_tempDir, "sized.jpg");
+        using (var image = new Image<Rgba32>(320, 240))
+            image.SaveAsJpeg(imagePath);
+
+        var metadata = new ExifMetadataReader().Read(imagePath);
+
+        Assert.Equal(320, metadata!.Width);
+        Assert.Equal(240, metadata.Height);
+    }
+
+    private string CreateTestImageWithExif(string dateTime, double latitude, double longitude, string? offset = null)
     {
         var imagePath = Path.Combine(_tempDir, $"exif_{Guid.NewGuid()}.jpg");
         using var image = new Image<Rgba32>(100, 100);
 
         var exif = image.Metadata.ExifProfile ?? new ExifProfile();
         exif.SetValue(ExifTag.DateTimeOriginal, dateTime);
+        if (offset is not null)
+            exif.SetValue(ExifTag.OffsetTimeOriginal, offset);
 
         // GPS coordinates as EXIF rational values
         exif.SetValue(ExifTag.GPSLatitude, ToExifGpsRational(latitude));

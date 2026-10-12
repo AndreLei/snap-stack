@@ -5,6 +5,8 @@ namespace SnapStack.Deduplicate.Tests.Detection;
 
 public class DuplicateDetectorTests
 {
+    private static readonly DateTime BaseTime = new(2024, 3, 15, 10, 0, 0, DateTimeKind.Utc);
+
     [Fact]
     public void FindExactDuplicates_GroupsByFileHash()
     {
@@ -30,28 +32,24 @@ public class DuplicateDetectorTests
             CreatePhoto("b.jpg", hash: "bbb", perceptualHash: null)
         };
 
-        var groups = DuplicateDetector.FindExactDuplicates(photos);
-
-        Assert.Empty(groups);
+        Assert.Empty(DuplicateDetector.FindExactDuplicates(photos));
     }
 
     [Fact]
     public void FindNearDuplicates_GroupsBySimilarPerceptualHash()
     {
-        // These two hashes differ by 2 bits (within default threshold of 10)
+        // a and b differ by 2 bits; c is the bitwise inverse of a.
         var photos = new List<PhotoRecord>
         {
-            CreatePhoto("a.jpg", hash: "aaa", perceptualHash: "0000000000000000", dateTaken: new DateTime(2024, 3, 15, 10, 0, 0)),
-            CreatePhoto("b.jpg", hash: "bbb", perceptualHash: "0000000000000003", dateTaken: new DateTime(2024, 3, 15, 10, 30, 0)),
-            CreatePhoto("c.jpg", hash: "ccc", perceptualHash: "ffffffffffffffff", dateTaken: new DateTime(2024, 3, 15, 10, 15, 0))
+            CreatePhoto("a.jpg", hash: "aaa", perceptualHash: 0x0, dateTakenUtc: BaseTime),
+            CreatePhoto("b.jpg", hash: "bbb", perceptualHash: 0x3, dateTakenUtc: BaseTime.AddMinutes(30)),
+            CreatePhoto("c.jpg", hash: "ccc", perceptualHash: -1, dateTakenUtc: BaseTime.AddMinutes(15))
         };
 
         var groups = DuplicateDetector.FindNearDuplicates(photos, maxHammingDistance: 10);
 
         Assert.Single(groups);
-        Assert.Equal(2, groups[0].Count);
-        Assert.Contains(groups[0], p => p.FileName == "a.jpg");
-        Assert.Contains(groups[0], p => p.FileName == "b.jpg");
+        Assert.Equal(["a.jpg", "b.jpg"], groups[0].Select(p => p.FileName).Order());
     }
 
     [Fact]
@@ -59,13 +57,26 @@ public class DuplicateDetectorTests
     {
         var photos = new List<PhotoRecord>
         {
-            CreatePhoto("a.jpg", hash: "aaa", perceptualHash: "0000000000000000", dateTaken: new DateTime(2024, 3, 15, 10, 0, 0)),
-            CreatePhoto("b.jpg", hash: "bbb", perceptualHash: "0000000000000000", dateTaken: new DateTime(2024, 3, 16, 10, 0, 0))
+            CreatePhoto("a.jpg", hash: "aaa", perceptualHash: 0, dateTakenUtc: BaseTime),
+            CreatePhoto("b.jpg", hash: "bbb", perceptualHash: 0, dateTakenUtc: BaseTime.AddDays(1))
         };
 
-        var groups = DuplicateDetector.FindNearDuplicates(photos, maxHammingDistance: 10);
+        Assert.Empty(DuplicateDetector.FindNearDuplicates(photos, maxHammingDistance: 10));
+    }
 
-        Assert.Empty(groups);
+    [Fact]
+    public void FindNearDuplicates_UnsortedInput_StillFindsPairsInsideWindow()
+    {
+        var photos = new List<PhotoRecord>
+        {
+            CreatePhoto("late.jpg", hash: "a", perceptualHash: 0, dateTakenUtc: BaseTime.AddMinutes(50)),
+            CreatePhoto("other.jpg", hash: "b", perceptualHash: -1, dateTakenUtc: BaseTime.AddDays(-3)),
+            CreatePhoto("early.jpg", hash: "c", perceptualHash: 1, dateTakenUtc: BaseTime)
+        };
+
+        var group = Assert.Single(DuplicateDetector.FindNearDuplicates(photos, maxHammingDistance: 10));
+
+        Assert.Equal(["early.jpg", "late.jpg"], group.Select(p => p.FileName).Order());
     }
 
     [Fact]
@@ -73,23 +84,20 @@ public class DuplicateDetectorTests
     {
         var photos = new List<PhotoRecord>
         {
-            CreatePhoto("a.jpg", hash: "aaa", perceptualHash: null, dateTaken: new DateTime(2024, 3, 15, 10, 0, 0)),
-            CreatePhoto("b.jpg", hash: "bbb", perceptualHash: null, dateTaken: new DateTime(2024, 3, 15, 10, 0, 0))
+            CreatePhoto("a.jpg", hash: "aaa", perceptualHash: null, dateTakenUtc: BaseTime),
+            CreatePhoto("b.jpg", hash: "bbb", perceptualHash: null, dateTakenUtc: BaseTime)
         };
 
-        var groups = DuplicateDetector.FindNearDuplicates(photos, maxHammingDistance: 10);
-
-        Assert.Empty(groups);
+        Assert.Empty(DuplicateDetector.FindNearDuplicates(photos, maxHammingDistance: 10));
     }
 
     [Fact]
     public void FindNearDuplicates_BothNullDateTaken_AreCompared()
     {
-        // Photos with no date are treated as within the time window
         var photos = new List<PhotoRecord>
         {
-            CreatePhoto("a.jpg", hash: "aaa", perceptualHash: "0000000000000000", dateTaken: null),
-            CreatePhoto("b.jpg", hash: "bbb", perceptualHash: "0000000000000003", dateTaken: null)
+            CreatePhoto("a.jpg", hash: "aaa", perceptualHash: 0, dateTakenUtc: null),
+            CreatePhoto("b.jpg", hash: "bbb", perceptualHash: 3, dateTakenUtc: null)
         };
 
         var groups = DuplicateDetector.FindNearDuplicates(photos, maxHammingDistance: 10);
@@ -98,14 +106,40 @@ public class DuplicateDetectorTests
         Assert.Equal(2, groups[0].Count);
     }
 
-    private static PhotoRecord CreatePhoto(string fileName, string hash, string? perceptualHash, DateTime? dateTaken = null) => new()
+    [Fact]
+    public void FindNearDuplicates_DatedAndUndated_NotCompared()
+    {
+        var photos = new List<PhotoRecord>
+        {
+            CreatePhoto("a.jpg", hash: "aaa", perceptualHash: 0, dateTakenUtc: BaseTime),
+            CreatePhoto("b.jpg", hash: "bbb", perceptualHash: 0, dateTakenUtc: null)
+        };
+
+        Assert.Empty(DuplicateDetector.FindNearDuplicates(photos, maxHammingDistance: 10));
+    }
+
+    [Fact]
+    public void FindNearDuplicates_ManyPhotos_CompletesQuickly()
+    {
+        // 50k photos one minute apart: an O(n²) scan would be ~1.25B comparisons.
+        var photos = Enumerable.Range(0, 50_000)
+            .Select(i => CreatePhoto($"{i}.jpg", hash: i.ToString(), perceptualHash: i * 0x0101010101L, dateTakenUtc: BaseTime.AddMinutes(i)))
+            .ToList();
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        DuplicateDetector.FindNearDuplicates(photos, maxHammingDistance: 4);
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+    }
+
+    private static PhotoRecord CreatePhoto(string fileName, string hash, long? perceptualHash, DateTime? dateTakenUtc = null) => new()
     {
         Id = Guid.NewGuid(),
         OriginalPath = $"/test/{fileName}",
         FileName = fileName,
         FileHash = hash,
         PerceptualHash = perceptualHash,
-        DateTaken = dateTaken,
+        DateTakenUtc = dateTakenUtc,
         FileSize = 100_000,
         Status = PhotoStatus.Organized
     };

@@ -46,7 +46,7 @@ public class OrganizeStepTests : IDisposable
         var step = new OrganizeStep();
         await step.ExecuteAsync(CreateContext(), CancellationToken.None);
 
-        var updated = await _db.Photos.FindAsync(photo.Id);
+        var updated = await _db.Photos.AsNoTracking().SingleAsync(p => p.Id == photo.Id);
         Assert.Equal(PhotoStatus.Organized, updated!.Status);
         Assert.NotNull(updated.OutputPath);
         Assert.Contains("Barcelona", updated.OutputPath);
@@ -64,7 +64,7 @@ public class OrganizeStepTests : IDisposable
         var step = new OrganizeStep();
         await step.ExecuteAsync(CreateContext(), CancellationToken.None);
 
-        var result = await _db.Photos.FindAsync(photo.Id);
+        var result = await _db.Photos.AsNoTracking().SingleAsync(p => p.Id == photo.Id);
         Assert.Null(result!.OutputPath);
     }
 
@@ -78,7 +78,7 @@ public class OrganizeStepTests : IDisposable
         var step = new OrganizeStep();
         await step.ExecuteAsync(CreateContext(), CancellationToken.None);
 
-        var updated = await _db.Photos.FindAsync(photo.Id);
+        var updated = await _db.Photos.AsNoTracking().SingleAsync(p => p.Id == photo.Id);
         Assert.Equal("ES", updated!.Country);
         Assert.Equal("Barcelona", updated.City);
     }
@@ -93,16 +93,72 @@ public class OrganizeStepTests : IDisposable
         var step = new OrganizeStep();
         await step.ExecuteAsync(CreateContext(), CancellationToken.None);
 
-        var updated = await _db.Photos.FindAsync(photo.Id);
+        var updated = await _db.Photos.AsNoTracking().SingleAsync(p => p.Id == photo.Id);
         Assert.Equal(PhotoStatus.Organized, updated!.Status);
         Assert.Contains("Unknown Location", updated.OutputPath!);
     }
 
-    private static PhotoRecord CreatePhoto(double? latitude, double? longitude, DateTime? dateTaken) => new()
+    [Fact]
+    public async Task ExecuteAsync_SameFileNameSameAlbum_GetsUniqueOutputPaths()
+    {
+        var date = new DateTime(2024, 3, 15);
+        _db.Photos.AddRange(
+            CreatePhoto(41.39, 2.16, date, "IMG_0001.jpg"),
+            CreatePhoto(41.39, 2.16, date, "IMG_0001.jpg"),
+            CreatePhoto(41.39, 2.16, date, "img_0001.JPG"));
+        await _db.SaveChangesAsync();
+
+        await new OrganizeStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var paths = await _db.Photos.Select(p => p.OutputPath!).ToListAsync();
+        Assert.Equal(3, paths.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AvoidsPathsFromEarlierRuns()
+    {
+        var date = new DateTime(2024, 3, 15);
+        _db.Photos.Add(CreatePhoto(41.39, 2.16, date, "IMG_0001.jpg"));
+        await _db.SaveChangesAsync();
+        await new OrganizeStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var later = CreatePhoto(41.39, 2.16, date, "IMG_0001.jpg");
+        _db.Photos.Add(later);
+        await _db.SaveChangesAsync();
+        await new OrganizeStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var result = await _db.Photos.AsNoTracking().SingleAsync(p => p.Id == later.Id);
+        Assert.EndsWith("IMG_0001 (2).jpg", result.OutputPath);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_GeocoderThrows_PhotoStillOrganizedWithError()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IPhotoRepository>(new PhotoRepository(_db));
+        services.AddSingleton<IGroupingStrategy>(new CountryCityGroupingStrategy());
+        services.AddSingleton<IReverseGeocoder>(new ThrowingGeocoder());
+        await using var provider = services.BuildServiceProvider();
+
+        var photo = CreatePhoto(latitude: 41.39, longitude: 2.16, dateTaken: new DateTime(2024, 3, 15));
+        _db.Photos.Add(photo);
+        await _db.SaveChangesAsync();
+
+        await new OrganizeStep().ExecuteAsync(
+            new PipelineContext { Options = new SnapStackOptions { DatabasePath = ":memory:" }, Services = provider },
+            CancellationToken.None);
+
+        var updated = await _db.Photos.AsNoTracking().SingleAsync(p => p.Id == photo.Id);
+        Assert.Equal(PhotoStatus.Organized, updated.Status);
+        Assert.Contains("Unknown Location", updated.OutputPath);
+        Assert.NotNull(updated.LastError);
+    }
+
+    private static PhotoRecord CreatePhoto(double? latitude, double? longitude, DateTime? dateTaken, string fileName = "photo.jpg") => new()
     {
         Id = Guid.NewGuid(),
-        OriginalPath = "/test/photo.jpg",
-        FileName = "photo.jpg",
+        OriginalPath = $"/test/{Guid.NewGuid()}/{fileName}",
+        FileName = fileName,
         FileHash = Guid.NewGuid().ToString(),
         Latitude = latitude,
         Longitude = longitude,
@@ -121,6 +177,12 @@ public class OrganizeStepTests : IDisposable
         _serviceProvider.Dispose();
         _db.Dispose();
         _connection.Dispose();
+    }
+
+    private class ThrowingGeocoder : IReverseGeocoder
+    {
+        public (string City, string CountryCode)? Lookup(double latitude, double longitude)
+            => throw new InvalidOperationException("geocoder broken");
     }
 
     private class FakeGeocoder : IReverseGeocoder
