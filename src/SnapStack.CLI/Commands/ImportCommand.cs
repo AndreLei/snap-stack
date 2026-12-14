@@ -13,7 +13,7 @@ public class ImportCommand : AsyncCommand<ImportCommand.Settings>
     public class Settings : PipelineSettings
     {
         [CommandOption("--input <PATH>")]
-        [Description("Path to Google Takeout extracted folder")]
+        [Description("Folder with the photos: an extracted Google Takeout export or any photo folder")]
         public required string InputPath { get; set; }
 
         public override ValidationResult Validate()
@@ -29,7 +29,7 @@ public class ImportCommand : AsyncCommand<ImportCommand.Settings>
         await using var host = await PipelineHost.CreateAsync(settings, services =>
         {
             // Order matters: earlier readers win field by field (Takeout JSON over EXIF).
-            services.AddSingleton<IMetadataReader, TakeoutJsonReader>();
+            services.AddSingleton<IMetadataReader>(new TakeoutJsonReader(settings.InputPath));
             services.AddSingleton<IMetadataReader, ExifMetadataReader>();
         }, cancellationToken);
 

@@ -3,20 +3,21 @@
 ## Infrastructure
 
 - **Runtime:** .NET 10
-- **IDE:** JetBrains Rider
-- **Platform:** Windows 11
+- **Platforms:** Windows and Linux (tested in CI); macOS expected to work
 
-## Memory & Context
+## Context
 
-Project memories are stored in `docs/memory/`. Read `docs/memory/MEMORY.md` for the index.
-Design spec and implementation plan lives at `docs/plan.md`.
+- The design, its decisions and known gaps live in `docs/plan.md`; keep it in sync with the code.
+- `docs/history/` holds the original implementation plans; they are historical and not updated.
+- This is a public open-source repository: never commit personal data (names, local paths, descriptions of
+  anyone's photos, photos themselves). Evidence from real libraries goes into docs as counts and generic descriptions.
 
 ## .NET Development Principles
 
 ### SOLID
 
-- **Single Responsibility:** Each class/method does one thing. Pipeline steps, strategies, and enhancers are separate classes.
-- **Open/Closed:** Use interfaces and abstractions (e.g., `IGroupingStrategy`, `IImageEnhancer`) so behavior is extended by adding new implementations, not modifying existing ones.
+- **Single Responsibility:** Each class/method does one thing. Pipeline steps, strategies, and analyzers are separate classes.
+- **Open/Closed:** Use interfaces and abstractions (e.g., `IGroupingStrategy`, `IMetadataReader`) so behavior is extended by adding new implementations, not modifying existing ones.
 - **Liskov Substitution:** Any implementation of an interface must be fully interchangeable without breaking callers.
 - **Interface Segregation:** Keep interfaces focused. Don't force implementers to depend on methods they don't use.
 - **Dependency Inversion:** Depend on abstractions, not concretions. Use dependency injection throughout.

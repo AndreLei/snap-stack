@@ -4,36 +4,45 @@ namespace SnapStack.Deduplicate.Detection;
 
 public static class DuplicateGrouper
 {
+    // Hash distance up to which two photos count as the same image even without matching capture times.
+    // A recompressed, downsized copy measured 0-3 bits away from its original; unrelated photos 18 or more.
+    private const int ResaveDistance = 4;
+
     /// <summary>
-    /// Recomputes duplicate groups from scratch for <paramref name="photos"/>. Exact copies are grouped first;
-    /// near-duplicate detection then runs on one representative per exact group, and when two representatives
-    /// are similar their exact copies follow them into the merged group.
+    /// Recomputes duplicate groups from scratch for <paramref name="photos"/>. Three kinds of evidence link
+    /// photos into one group: identical bytes, the same image saved again (any date), and shots of the same
+    /// scene taken close together. The look-alike checks run on one photo per distinct file; its exact copies
+    /// follow it into the group.
     /// </summary>
-    public static void Assign(IReadOnlyList<PhotoRecord> photos, int maxHammingDistance)
+    public static void Assign(IReadOnlyList<PhotoRecord> photos, int maxHammingDistance, double minSharpness = 0)
     {
-        foreach (var photo in photos)
+        var index = new Dictionary<Guid, int>(photos.Count);
+        for (var i = 0; i < photos.Count; i++)
         {
-            photo.DuplicateGroupId = null;
-            photo.DuplicateKind = DuplicateKind.None;
-            photo.IsPreferred = true;
+            index[photos[i].Id] = i;
+            photos[i].DuplicateGroupId = null;
+            photos[i].DuplicateKind = DuplicateKind.None;
+            photos[i].IsPreferred = true;
         }
 
-        var exactGroups = new Dictionary<Guid, List<PhotoRecord>>();
-        foreach (var group in DuplicateDetector.FindExactDuplicates(photos))
-            exactGroups[DuplicateResolver.Resolve(group, DuplicateKind.Exact)] = group;
+        var distinctFiles = photos
+            .GroupBy(p => p.FileHash)
+            .Select(copies => copies.MinBy(p => p.OriginalPath, StringComparer.Ordinal)!)
+            .ToList();
 
-        var representatives = photos.Where(p => p.IsPreferred);
-        foreach (var group in DuplicateDetector.FindNearDuplicates(representatives, maxHammingDistance))
-        {
-            var copies = group
-                .Where(p => p.DuplicateGroupId.HasValue)
-                .SelectMany(p => exactGroups[p.DuplicateGroupId!.Value])
-                .Where(p => !p.IsPreferred)
-                .ToList();
+        List<List<PhotoRecord>> linked =
+        [
+            .. DuplicateDetector.FindExactDuplicates(photos),
+            .. DuplicateDetector.FindResaves(distinctFiles, Math.Min(ResaveDistance, maxHammingDistance)),
+            .. DuplicateDetector.FindBursts(distinctFiles, maxHammingDistance)
+        ];
 
-            var groupId = DuplicateResolver.Resolve(group, DuplicateKind.Similar);
-            foreach (var copy in copies)
-                copy.DuplicateGroupId = groupId;
-        }
+        var sets = new DisjointSets(photos.Count);
+        foreach (var group in linked)
+            foreach (var photo in group.Skip(1))
+                sets.Union(index[group[0].Id], index[photo.Id]);
+
+        foreach (var members in sets.Groups(minSize: 2))
+            DuplicateResolver.Resolve(members.Select(i => photos[i]).ToList(), minSharpness);
     }
 }

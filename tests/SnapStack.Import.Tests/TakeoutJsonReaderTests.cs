@@ -27,11 +27,12 @@ public class TakeoutJsonReaderTests : IDisposable
                 "latitude": 41.3851,
                 "longitude": 2.1734
             },
-            "description": "Barcelona trip"
+            "description": "Barcelona trip",
+            "imageViews": "24"
         }
         """);
 
-        var reader = new TakeoutJsonReader();
+        var reader = new TakeoutJsonReader(_tempDir);
         var metadata = reader.Read(imagePath);
 
         Assert.NotNull(metadata);
@@ -39,7 +40,7 @@ public class TakeoutJsonReaderTests : IDisposable
         Assert.Null(metadata.DateTaken);
         Assert.Equal(41.3851, metadata.Latitude);
         Assert.Equal(2.1734, metadata.Longitude);
-        Assert.Equal("Barcelona trip", metadata.Description);
+        Assert.Equal(24, metadata.Views);
     }
 
     [Fact]
@@ -48,7 +49,7 @@ public class TakeoutJsonReaderTests : IDisposable
         var imagePath = Path.Combine(_tempDir, "orphan.jpg");
         File.WriteAllText(imagePath, "fake image");
 
-        var reader = new TakeoutJsonReader();
+        var reader = new TakeoutJsonReader(_tempDir);
         var metadata = reader.Read(imagePath);
 
         Assert.Null(metadata);
@@ -67,7 +68,7 @@ public class TakeoutJsonReaderTests : IDisposable
         }
         """);
 
-        var reader = new TakeoutJsonReader();
+        var reader = new TakeoutJsonReader(_tempDir);
         var metadata = reader.Read(imagePath);
 
         Assert.NotNull(metadata);
@@ -89,7 +90,7 @@ public class TakeoutJsonReaderTests : IDisposable
         }
         """);
 
-        var reader = new TakeoutJsonReader();
+        var reader = new TakeoutJsonReader(_tempDir);
         var metadata = reader.Read(imagePath);
 
         Assert.NotNull(metadata);
@@ -103,7 +104,7 @@ public class TakeoutJsonReaderTests : IDisposable
         File.WriteAllText(imagePath, "fake image");
         File.WriteAllText(imagePath + ".json", """{ "photoTakenTime": { "timestamp": 1710500000 } }""");
 
-        var metadata = new TakeoutJsonReader().Read(imagePath);
+        var metadata = new TakeoutJsonReader(_tempDir).Read(imagePath);
 
         Assert.Equal(new DateTime(2024, 3, 15, 10, 53, 20, DateTimeKind.Utc), metadata!.DateTakenUtc);
     }
@@ -115,7 +116,7 @@ public class TakeoutJsonReaderTests : IDisposable
         File.WriteAllText(imagePath, "fake image");
         File.WriteAllText(imagePath + ".json", """{ "photoTakenTime": { "timestamp": "0" } }""");
 
-        var metadata = new TakeoutJsonReader().Read(imagePath);
+        var metadata = new TakeoutJsonReader(_tempDir).Read(imagePath);
 
         Assert.Null(metadata!.DateTakenUtc);
     }
@@ -129,7 +130,7 @@ public class TakeoutJsonReaderTests : IDisposable
         { "geoData": { "latitude": 46.05, "longitude": 14.5 } }
         """);
 
-        var metadata = new TakeoutJsonReader().Read(imagePath);
+        var metadata = new TakeoutJsonReader(_tempDir).Read(imagePath);
 
         Assert.Equal(46.05, metadata!.Latitude);
     }
@@ -141,7 +142,7 @@ public class TakeoutJsonReaderTests : IDisposable
         File.WriteAllText(imagePath, "fake image");
         File.WriteAllText(imagePath + ".json", "{ not json");
 
-        Assert.Null(new TakeoutJsonReader().Read(imagePath));
+        Assert.Null(new TakeoutJsonReader(_tempDir).Read(imagePath));
     }
 
     public void Dispose()

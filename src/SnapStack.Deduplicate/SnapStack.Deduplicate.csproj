@@ -8,7 +8,15 @@
   <ItemGroup>
     <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.0.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <!-- Eye model only (Apache-2.0, copied to onnx/ in the output); the FaceAiSharp library itself is not used. -->
+    <PackageReference Include="FaceAiSharp.Models.OpenVino.open-closed-eye-0001" Version="0.20220116.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- YuNet face detector from OpenCV Zoo (MIT, see Faces/Models/LICENSE-yunet). -->
+    <None Include="Faces/Models/face_detection_yunet_2026may.onnx" Link="onnx/face_detection_yunet_2026may.onnx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Faces/Models/LICENSE-yunet" Link="onnx/LICENSE-yunet" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <PropertyGroup>

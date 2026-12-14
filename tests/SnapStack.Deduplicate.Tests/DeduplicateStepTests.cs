@@ -1,8 +1,8 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using ImageMagick;
+using ImageMagick.Drawing;
 using SnapStack.Core.Configuration;
 using SnapStack.Core.Models;
 using SnapStack.Core.Pipeline;
@@ -70,6 +70,22 @@ public class DeduplicateStepTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_RerunWithLowerThreshold_RegroupsWithoutNewPhotos()
+    {
+        var a = CreatePhoto("a.jpg", hash: "h1", fileSize: 100);
+        (a.PerceptualHash, a.Sharpness) = (0b0000, 300);
+        var b = CreatePhoto("b.jpg", hash: "h2", fileSize: 100);
+        (b.PerceptualHash, b.Sharpness) = (0b11_1111, 300);
+        await SeedAsync(a, b);
+        await RunAsync(threshold: 10);
+        Assert.All(await LoadAllAsync(), p => Assert.NotNull(p.DuplicateGroupId));
+
+        await RunAsync(threshold: 2);
+
+        Assert.All(await LoadAllAsync(), p => Assert.Null(p.DuplicateGroupId));
+    }
+
+    [Fact]
     public async Task ExecuteAsync_SkipsNonOrganizedPhotos()
     {
         var photo = CreatePhoto("imported.jpg", hash: "hash1", fileSize: 100_000);
@@ -84,21 +100,22 @@ public class DeduplicateStepTests : IDisposable
     [Fact]
     public async Task ExecuteAsync_RealImages_ComputesAndPersistsPerceptualHash()
     {
-        var photo = CreatePhoto("real.png", hash: "h1", fileSize: 100, path: CreateImage("real.png", Color.Coral));
+        var photo = CreatePhoto("real.png", hash: "h1", fileSize: 100, path: CreateImage("real.png"));
         await SeedAsync(photo);
 
         await RunAsync();
 
         var updated = Assert.Single(await LoadAllAsync());
         Assert.NotNull(updated.PerceptualHash);
+        Assert.NotNull(updated.Sharpness);
         Assert.Null(updated.LastError);
     }
 
     [Fact]
     public async Task ExecuteAsync_ResavedCopy_GroupedAsSimilar()
     {
-        var original = CreatePhoto("original.png", hash: "h1", fileSize: 500, path: CreateImage("original.png", Color.Coral));
-        var resave = CreatePhoto("resave.png", hash: "h2", fileSize: 400, path: CreateImage("resave.png", Color.Coral));
+        var original = CreatePhoto("original.png", hash: "h1", fileSize: 500, path: CreateImage("original.png"));
+        var resave = CreatePhoto("resave.png", hash: "h2", fileSize: 400, path: CreateImage("resave.png"));
         await SeedAsync(original, resave);
 
         await RunAsync();
@@ -106,6 +123,59 @@ public class DeduplicateStepTests : IDisposable
         var photos = await LoadAllAsync();
         Assert.Single(photos.Select(p => p.DuplicateGroupId).Distinct());
         Assert.Equal(DuplicateKind.Similar, photos.Single(p => p.FileName == "resave.png").DuplicateKind);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_GroupOfDifferentFiles_ChecksFaces()
+    {
+        var original = CreatePhoto("original.png", hash: "h1", fileSize: 500, path: CreateImage("original.png"));
+        var resave = CreatePhoto("resave.png", hash: "h2", fileSize: 400, path: CreateImage("resave.png"));
+        await SeedAsync(original, resave);
+
+        await RunAsync();
+
+        Assert.All(await LoadAllAsync(), p =>
+        {
+            Assert.Equal(0, p.FacesEyesOpen);
+            Assert.Equal(0, p.FacesEyesClosed);
+            Assert.Null(p.LastError);
+        });
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ExactCopyInGroupOfDifferentFiles_SharesTheFaceResult()
+    {
+        var original = CreatePhoto("original.png", hash: "h1", fileSize: 500, path: CreateImage("original.png"));
+        // Same file hash, but the path does not exist (and sorts after the original): a second decode would record an error.
+        var copy = CreatePhoto("copy.png", hash: "h1", fileSize: 500, path: Path.Combine(_tempDir, "zz_missing.png"));
+        (copy.PerceptualHash, copy.Sharpness) = (42, 300);
+        var resave = CreatePhoto("resave.png", hash: "h2", fileSize: 400, path: CreateImage("resave.png"));
+        await SeedAsync(original, copy, resave);
+
+        await RunAsync();
+
+        var stored = (await LoadAllAsync()).Single(p => p.FileName == "copy.png");
+        Assert.Equal(0, stored.FacesEyesOpen);
+        Assert.Null(stored.LastError);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_OnlyExactCopiesInGroup_SkipsFaceCheck()
+    {
+        // The files don't exist: checking faces would record an error.
+        var a = CreatePhoto("a.jpg", hash: "same", fileSize: 500);
+        var b = CreatePhoto("b.jpg", hash: "same", fileSize: 100);
+        foreach (var photo in new[] { a, b })
+            (photo.PerceptualHash, photo.Sharpness) = (42, 300);
+        await SeedAsync(a, b);
+
+        await RunAsync();
+
+        Assert.All(await LoadAllAsync(), p =>
+        {
+            Assert.Null(p.FacesEyesOpen);
+            Assert.Null(p.LastError);
+        });
     }
 
     [Fact]
@@ -119,7 +189,7 @@ public class DeduplicateStepTests : IDisposable
         var updated = Assert.Single(await LoadAllAsync());
         Assert.Equal(PhotoStatus.Deduplicated, updated.Status);
         Assert.Null(updated.PerceptualHash);
-        Assert.StartsWith("Perceptual hash failed", updated.LastError);
+        Assert.StartsWith("Image analysis failed", updated.LastError);
     }
 
     [Fact]
@@ -138,11 +208,26 @@ public class DeduplicateStepTests : IDisposable
     }
 
     [Fact]
-    public async Task ExecuteAsync_AlreadyHashedPhotos_AreNotRehashed()
+    public async Task ExecuteAsync_LaterImport_RegroupsExportedPhotos()
     {
-        // The file doesn't exist: rehashing would record an error.
+        var exported = CreatePhoto("first.jpg", hash: "same", fileSize: 500);
+        exported.Status = PhotoStatus.Exported;
+        await SeedAsync(exported, CreatePhoto("second.jpg", hash: "same", fileSize: 100));
+
+        await RunAsync();
+
+        var photos = await LoadAllAsync();
+        Assert.All(photos, p => Assert.Equal(PhotoStatus.Deduplicated, p.Status));
+        Assert.Single(photos.Select(p => p.DuplicateGroupId).Distinct());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AlreadyAnalyzedPhotos_AreNotAnalyzedAgain()
+    {
+        // The file doesn't exist: analyzing it again would record an error.
         var photo = CreatePhoto("hashed.jpg", hash: "h1", fileSize: 100, path: Path.Combine(_tempDir, "missing.jpg"));
         photo.PerceptualHash = 42;
+        photo.Sharpness = 300;
         await SeedAsync(photo);
 
         await RunAsync();
@@ -158,7 +243,7 @@ public class DeduplicateStepTests : IDisposable
         var a = CreatePhoto("a.jpg", hash: "h1", fileSize: 100);
         a.PerceptualHash = 0b0000;
         var b = CreatePhoto("b.jpg", hash: "h2", fileSize: 100);
-        b.PerceptualHash = 0b0111;
+        b.PerceptualHash = 0b11_1111;
         await SeedAsync(a, b);
 
         await RunAsync(threshold: 2);
@@ -181,14 +266,12 @@ public class DeduplicateStepTests : IDisposable
 
     private Task<List<PhotoRecord>> LoadAllAsync() => _db.Photos.AsNoTracking().ToListAsync();
 
-    private string CreateImage(string name, Color color)
+    private string CreateImage(string name)
     {
         var path = Path.Combine(_tempDir, name);
-        using var image = new Image<Rgba32>(120, 80, color);
-        for (var x = 0; x < 60; x++)
-            for (var y = 0; y < 40; y++)
-                image[x, y] = new Rgba32(10, 10, 10);
-        image.SaveAsPng(path);
+        using var image = new MagickImage(MagickColors.Coral, 120, 80);
+        image.Draw(new Drawables().FillColor(MagickColors.Black).Rectangle(0, 0, 59, 39));
+        image.Write(path);
         return path;
     }
 
@@ -199,7 +282,7 @@ public class DeduplicateStepTests : IDisposable
         FileName = fileName,
         FileHash = hash,
         FileSize = fileSize,
-        DateTakenUtc = new DateTime(2024, 3, 15, 10, 0, 0, DateTimeKind.Utc),
+        DateTaken = new DateTime(2024, 3, 15, 10, 0, 0, DateTimeKind.Utc),
         Status = PhotoStatus.Organized
     };
 

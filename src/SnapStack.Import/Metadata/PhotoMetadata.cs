@@ -5,14 +5,16 @@ public record PhotoMetadata
     /// <summary>Local wall-clock capture time (e.g. EXIF DateTimeOriginal).</summary>
     public DateTime? DateTaken { get; init; }
 
-    /// <summary>Capture time in UTC (e.g. Takeout photoTakenTime, or EXIF with an offset tag).</summary>
+    /// <summary>Capture time in UTC from a Takeout sidecar (photoTakenTime); stands in when there is no local time.</summary>
     public DateTime? DateTakenUtc { get; init; }
 
     public double? Latitude { get; init; }
     public double? Longitude { get; init; }
     public int? Width { get; init; }
     public int? Height { get; init; }
-    public string? Description { get; init; }
+
+    /// <summary>How often the photo was opened in Google Photos (Takeout imageViews).</summary>
+    public int? Views { get; init; }
 
     public bool HasLocation => Latitude.HasValue && Longitude.HasValue;
 
@@ -33,7 +35,7 @@ public record PhotoMetadata
             Longitude = location.Longitude,
             Width = dimensions.Width,
             Height = dimensions.Height,
-            Description = Description ?? fallback.Description
+            Views = Views ?? fallback.Views
         };
     }
 }

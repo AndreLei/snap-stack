@@ -29,14 +29,14 @@ public class PhotoMetadataTests
     [Fact]
     public void MergeWith_PrimaryValuesWin()
     {
-        var primary = new PhotoMetadata { Latitude = 1, Longitude = 2, Description = "primary" };
-        var fallback = new PhotoMetadata { Latitude = 3, Longitude = 4, Description = "fallback" };
+        var primary = new PhotoMetadata { Latitude = 1, Longitude = 2, Views = 7 };
+        var fallback = new PhotoMetadata { Latitude = 3, Longitude = 4, Views = 1 };
 
         var merged = primary.MergeWith(fallback);
 
         Assert.Equal(1, merged.Latitude);
         Assert.Equal(2, merged.Longitude);
-        Assert.Equal("primary", merged.Description);
+        Assert.Equal(7, merged.Views);
     }
 
     [Fact]

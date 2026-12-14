@@ -7,9 +7,7 @@ using SnapStack.Core.Pipeline;
 using SnapStack.Data;
 using SnapStack.Data.Repositories;
 using SnapStack.Import.Metadata;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Metadata.Profiles.Exif;
-using SixLabors.ImageSharp.PixelFormats;
+using ImageMagick;
 
 namespace SnapStack.Import.Tests;
 
@@ -39,7 +37,7 @@ public class ImportStepTests : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton(_db);
         services.AddSingleton<IPhotoRepository>(new PhotoRepository(_db));
-        services.AddSingleton<IMetadataReader>(new TakeoutJsonReader());
+        services.AddSingleton<IMetadataReader>(new TakeoutJsonReader(_inputDir));
         services.AddSingleton<IMetadataReader>(new ExifMetadataReader());
         _serviceProvider = services.BuildServiceProvider();
     }
@@ -160,18 +158,31 @@ public class ImportStepTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_ExportFolderInsideInput_IsNotImported()
+    {
+        File.WriteAllBytes(Path.Combine(_inputDir, "original.jpg"), [1, 2, 3]);
+        var exported = Directory.CreateDirectory(Path.Combine(_inputDir, "album", "2024")).FullName;
+        File.WriteAllBytes(Path.Combine(exported, "20240315_original.jpg"), [1, 2, 3]);
+        File.WriteAllText(Path.Combine(_inputDir, "album", SnapStackOptions.OutputMarkerFileName), "");
+
+        await new ImportStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        Assert.Equal("original.jpg", (await _db.Photos.SingleAsync()).FileName);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_SidecarWithoutGps_FallsBackToExifGpsAndDimensions()
     {
         var imagePath = Path.Combine(_inputDir, "exif.jpg");
-        using (var image = new Image<Rgba32>(64, 48))
+        using (var image = new MagickImage(MagickColors.Gray, 64, 48))
         {
             var exif = new ExifProfile();
             exif.SetValue(ExifTag.GPSLatitude, [new Rational(41, 1), new Rational(23, 1), new Rational(0, 1)]);
             exif.SetValue(ExifTag.GPSLatitudeRef, "N");
             exif.SetValue(ExifTag.GPSLongitude, [new Rational(2, 1), new Rational(10, 1), new Rational(0, 1)]);
             exif.SetValue(ExifTag.GPSLongitudeRef, "E");
-            image.Metadata.ExifProfile = exif;
-            image.SaveAsJpeg(imagePath);
+            image.SetProfile(exif);
+            image.Write(imagePath);
         }
         File.WriteAllText(imagePath + ".json", """{ "photoTakenTime": { "timestamp": "1710500000" }, "geoData": { "latitude": 0.0, "longitude": 0.0 } }""");
 
@@ -181,7 +192,7 @@ public class ImportStepTests : IDisposable
         Assert.InRange(photo.Latitude!.Value, 41.38, 41.39);
         Assert.InRange(photo.Longitude!.Value, 2.16, 2.17);
         Assert.Equal(64, photo.Width);
-        Assert.Equal(new DateTime(2024, 3, 15, 10, 53, 20), photo.DateTakenUtc);
+        Assert.Equal(new DateTime(2024, 3, 15, 10, 53, 20), photo.DateTaken);
     }
 
     [Fact]
@@ -194,8 +205,7 @@ public class ImportStepTests : IDisposable
         await new ImportStep().ExecuteAsync(CreateContext(), CancellationToken.None);
 
         var photo = await _db.Photos.SingleAsync();
-        Assert.NotNull(photo.DateTaken);
-        Assert.Equal(photo.DateTaken, photo.DateTakenUtc);
+        Assert.Equal(new DateTime(2024, 3, 15, 10, 53, 20), photo.DateTaken);
     }
 
     private void CreateTestPhoto(string fileName, string? jsonSidecar)

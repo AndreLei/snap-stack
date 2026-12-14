@@ -29,25 +29,31 @@ public class OrganizeStep : IPipelineStep
         if (photos.Count == 0) return;
 
         if (geocoder is null)
-            logger.LogWarning("No reverse geocoder configured; photos with GPS will be filed under Unknown Location");
+            logger.LogWarning("No reverse geocoder configured; albums will not carry place names");
 
+        for (var i = 0; geocoder is not null && i < photos.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            Geocode(photos[i], geocoder, logger);
+            context.Progress?.Report(new PipelineProgress(Activity, i + 1, photos.Count));
+        }
+
+        var albumPaths = strategy.GetAlbumPaths(photos);
         var allocator = new OutputPathAllocator(await repo.GetOutputPathsAsync(ct));
 
         for (var i = 0; i < photos.Count; i++)
         {
-            ct.ThrowIfCancellationRequested();
-            var photo = photos[i];
-
-            if (geocoder is not null)
-                Geocode(photo, geocoder, logger);
-
-            photo.OutputPath = allocator.Allocate(strategy.GetAlbumPath(photo), photo.FileName);
-            photo.Status = PhotoStatus.Organized;
-            context.Progress?.Report(new PipelineProgress(Activity, i + 1, photos.Count));
+            photos[i].OutputPath = allocator.Allocate(albumPaths[i], ChronologicalFileName(photos[i]));
+            photos[i].Status = PhotoStatus.Organized;
         }
 
         await repo.UpdateRangeAsync(photos, ct);
     }
+
+    // Camera file names sort per device ("DSC_0412" vs "IMG_20240315_101500" vs "PXL_..."); the capture time
+    // in front makes an album folder read in the order things happened, whichever device took the photo.
+    private static string ChronologicalFileName(PhotoRecord photo)
+        => photo.DateTaken is { } taken ? $"{taken:yyyyMMdd_HHmmss}_{photo.FileName}" : photo.FileName;
 
     private static void Geocode(PhotoRecord photo, IReverseGeocoder geocoder, ILogger logger)
     {

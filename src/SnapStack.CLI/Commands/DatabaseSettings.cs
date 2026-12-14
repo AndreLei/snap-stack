@@ -7,6 +7,8 @@ public class DatabaseSettings : CommandSettings
 {
     [CommandOption("--db <PATH>")]
     [Description("Path to SQLite database file")]
-    [DefaultValue("snapstack.db")]
-    public string DatabasePath { get; set; } = "snapstack.db";
+    [DefaultValue(DefaultDatabaseName)]
+    public string DatabasePath { get; set; } = DefaultDatabaseName;
+
+    public const string DefaultDatabaseName = "snapstack.db";
 }

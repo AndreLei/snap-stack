@@ -2,9 +2,10 @@ using System.Text.Json;
 
 namespace SnapStack.Import.Metadata;
 
-public class TakeoutJsonReader : IMetadataReader
+/// <param name="inputRoot">The import folder; sidecars are only looked for inside it.</param>
+public class TakeoutJsonReader(string inputRoot) : IMetadataReader
 {
-    private readonly TakeoutSidecarLocator _locator = new();
+    private readonly TakeoutSidecarLocator _locator = new(inputRoot);
 
     public PhotoMetadata? Read(string imagePath)
     {
@@ -22,9 +23,7 @@ public class TakeoutJsonReader : IMetadataReader
                 DateTakenUtc = ParseTimestamp(root),
                 Latitude = ParseCoordinate(root, "geoData", "latitude"),
                 Longitude = ParseCoordinate(root, "geoData", "longitude"),
-                Description = root.TryGetProperty("description", out var desc) && desc.ValueKind == JsonValueKind.String
-                    ? desc.GetString()
-                    : null
+                Views = ParseViews(root)
             };
         }
         catch (JsonException)
@@ -49,6 +48,14 @@ public class TakeoutJsonReader : IMetadataReader
         // Takeout uses 0 when the capture time is unknown.
         return seconds > 0 ? DateTime.UnixEpoch.AddSeconds(seconds) : null;
     }
+
+    // Takeout writes the count as a string, e.g. "imageViews": "24".
+    private static int? ParseViews(JsonElement root) =>
+        root.TryGetProperty("imageViews", out var views)
+        && views.ValueKind == JsonValueKind.String
+        && int.TryParse(views.GetString(), out var count)
+            ? count
+            : null;
 
     private static double? ParseCoordinate(JsonElement root, string section, string field)
     {

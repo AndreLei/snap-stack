@@ -24,9 +24,58 @@ public class TakeoutSidecarLocatorTests : IDisposable
     {
         var expected = CreateFile(sidecarName);
 
-        var result = new TakeoutSidecarLocator().Find(Path.Combine(_tempDir, imageName));
+        var result = new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(_tempDir, imageName));
 
         Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void Find_SidecarInAnotherArchivePart_ReturnsIt()
+    {
+        var album = Path.Combine("Takeout", "Google Photos", "Photos from 2024");
+        var photoFolder = Directory.CreateDirectory(Path.Combine(_tempDir, "takeout-001", album)).FullName;
+        var otherPart = Directory.CreateDirectory(Path.Combine(_tempDir, "takeout-002", album)).FullName;
+        var expected = Path.Combine(otherPart, "photo.jpg.supplemental-metadata.json");
+        File.WriteAllText(expected, "{}");
+
+        var result = new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(photoFolder, "photo.jpg"));
+
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void Find_SidecarInBothParts_PrefersTheOneNextToThePhoto()
+    {
+        var album = Path.Combine("Takeout", "Google Photos", "Photos from 2024");
+        var photoFolder = Directory.CreateDirectory(Path.Combine(_tempDir, "takeout-001", album)).FullName;
+        var otherPart = Directory.CreateDirectory(Path.Combine(_tempDir, "takeout-002", album)).FullName;
+        File.WriteAllText(Path.Combine(otherPart, "photo.jpg.json"), "{}");
+        var expected = Path.Combine(photoFolder, "photo.jpg.json");
+        File.WriteAllText(expected, "{}");
+
+        Assert.Equal(expected, new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(photoFolder, "photo.jpg")));
+    }
+
+    [Fact]
+    public void Find_SidecarInAnotherAlbumOfAnotherPart_IsNotUsed()
+    {
+        var photoFolder = Directory.CreateDirectory(Path.Combine(_tempDir, "takeout-001", "Takeout", "Google Photos", "Photos from 2024")).FullName;
+        var otherAlbum = Directory.CreateDirectory(Path.Combine(_tempDir, "takeout-002", "Takeout", "Google Photos", "Photos from 2023")).FullName;
+        File.WriteAllText(Path.Combine(otherAlbum, "photo.jpg.json"), "{}");
+
+        Assert.Null(new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(photoFolder, "photo.jpg")));
+    }
+
+    [Fact]
+    public void Find_ExportExtractedStraightIntoInput_DoesNotSearchFoldersBesideTheInput()
+    {
+        var album = Path.Combine("Takeout", "Google Photos", "Photos from 2024");
+        var input = Path.Combine(_tempDir, "input");
+        var photoFolder = Directory.CreateDirectory(Path.Combine(input, album)).FullName;
+        var unrelatedExport = Directory.CreateDirectory(Path.Combine(_tempDir, "someone-elses-export", album)).FullName;
+        File.WriteAllText(Path.Combine(unrelatedExport, "photo.jpg.json"), "{}");
+
+        Assert.Null(new TakeoutSidecarLocator(input).Find(Path.Combine(photoFolder, "photo.jpg")));
     }
 
     [Fact]
@@ -35,7 +84,7 @@ public class TakeoutSidecarLocatorTests : IDisposable
         // Takeout cuts sidecar names to ~51 characters including ".json".
         var expected = CreateFile("IMG_20190815_123456789_HDR.jpg.supplemental-me.json");
 
-        var result = new TakeoutSidecarLocator().Find(Path.Combine(_tempDir, "IMG_20190815_123456789_HDR.jpg"));
+        var result = new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(_tempDir, "IMG_20190815_123456789_HDR.jpg"));
 
         Assert.Equal(expected, result);
     }
@@ -45,7 +94,7 @@ public class TakeoutSidecarLocatorTests : IDisposable
     {
         var expected = CreateFile("IMG_20190815_123456789_HDR.jpg.supplemental-me(1).json");
 
-        var result = new TakeoutSidecarLocator().Find(Path.Combine(_tempDir, "IMG_20190815_123456789_HDR(1).jpg"));
+        var result = new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(_tempDir, "IMG_20190815_123456789_HDR(1).jpg"));
 
         Assert.Equal(expected, result);
     }
@@ -56,7 +105,7 @@ public class TakeoutSidecarLocatorTests : IDisposable
         var expected = CreateFile("photo.jpg.json");
         CreateFile("photo.jpg(1).json");
 
-        var result = new TakeoutSidecarLocator().Find(Path.Combine(_tempDir, "photo.jpg"));
+        var result = new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(_tempDir, "photo.jpg"));
 
         Assert.Equal(expected, result);
     }
@@ -66,7 +115,7 @@ public class TakeoutSidecarLocatorTests : IDisposable
     {
         CreateFile("IMG_1.jpg.json");
 
-        var result = new TakeoutSidecarLocator().Find(Path.Combine(_tempDir, "IMG_12.jpg"));
+        var result = new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(_tempDir, "IMG_12.jpg"));
 
         Assert.Null(result);
     }
@@ -76,7 +125,7 @@ public class TakeoutSidecarLocatorTests : IDisposable
     {
         CreateFile("PXL_20230101_120000123.jpg.supplemental-metadata.json");
 
-        var result = new TakeoutSidecarLocator().Find(Path.Combine(_tempDir, "PXL_20230101_120000123.MP.jpg"));
+        var result = new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(_tempDir, "PXL_20230101_120000123.MP.jpg"));
 
         Assert.Null(result);
     }
@@ -86,13 +135,13 @@ public class TakeoutSidecarLocatorTests : IDisposable
     {
         CreateFile("other.jpg.json");
 
-        Assert.Null(new TakeoutSidecarLocator().Find(Path.Combine(_tempDir, "photo.jpg")));
+        Assert.Null(new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(_tempDir, "photo.jpg")));
     }
 
     [Fact]
     public void Find_MissingDirectory_ReturnsNull()
     {
-        Assert.Null(new TakeoutSidecarLocator().Find(Path.Combine(_tempDir, "nope", "photo.jpg")));
+        Assert.Null(new TakeoutSidecarLocator(_tempDir).Find(Path.Combine(_tempDir, "nope", "photo.jpg")));
     }
 
     private string CreateFile(string name)

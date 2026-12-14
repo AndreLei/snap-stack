@@ -4,7 +4,6 @@ using SnapStack.CLI.Infrastructure;
 using SnapStack.Core.Geocoding;
 using SnapStack.Organize;
 using SnapStack.Organize.Geocoding;
-using SnapStack.Organize.Grouping;
 using Spectre.Console;
 using Spectre.Console.Cli;
 
@@ -18,10 +17,17 @@ public class OrganizeCommand : AsyncCommand<OrganizeCommand.Settings>
         [Description("Path to GeoNames cities15000.txt file")]
         public string? GeoNamesPath { get; set; }
 
+        [CommandOption("--strategy <NAME>")]
+        [Description("Album folders: 'date' (2024/2024-03-15 Barcelona, default) or 'country-city' (ES/Barcelona/2024-03-15)")]
+        [DefaultValue(GroupingStrategies.Date)]
+        public string Strategy { get; set; } = GroupingStrategies.Date;
+
         public override ValidationResult Validate()
         {
             if (GeoNamesPath is not null && !File.Exists(GeoNamesPath))
                 return ValidationResult.Error($"GeoNames file not found: {GeoNamesPath}");
+            if (!GroupingStrategies.IsKnown(Strategy))
+                return ValidationResult.Error($"--strategy must be one of: {GroupingStrategies.Names}");
             return base.Validate();
         }
     }
@@ -34,7 +40,7 @@ public class OrganizeCommand : AsyncCommand<OrganizeCommand.Settings>
 
         await using var host = await PipelineHost.CreateAsync(settings, services =>
         {
-            services.AddSingleton<IGroupingStrategy, CountryCityGroupingStrategy>();
+            services.AddSingleton(GroupingStrategies.Create(settings.Strategy));
             if (geocoder is not null)
                 services.AddSingleton(geocoder);
         }, cancellationToken);

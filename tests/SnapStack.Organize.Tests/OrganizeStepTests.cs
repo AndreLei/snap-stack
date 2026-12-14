@@ -54,6 +54,31 @@ public class OrganizeStepTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_DatedPhoto_FileNameStartsWithCaptureTime()
+    {
+        var photo = CreatePhoto(latitude: null, longitude: null, dateTaken: new DateTime(2024, 3, 15, 14, 5, 9), "DSC_0412.jpg");
+        _db.Photos.Add(photo);
+        await _db.SaveChangesAsync();
+
+        await new OrganizeStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var updated = await _db.Photos.AsNoTracking().SingleAsync();
+        Assert.Equal("20240315_140509_DSC_0412.jpg", Path.GetFileName(updated.OutputPath));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_UndatedPhoto_KeepsItsFileName()
+    {
+        _db.Photos.Add(CreatePhoto(latitude: null, longitude: null, dateTaken: null, "received_123.jpg"));
+        await _db.SaveChangesAsync();
+
+        await new OrganizeStep().ExecuteAsync(CreateContext(), CancellationToken.None);
+
+        var updated = await _db.Photos.AsNoTracking().SingleAsync();
+        Assert.Equal("received_123.jpg", Path.GetFileName(updated.OutputPath));
+    }
+
+    [Fact]
     public async Task ExecuteAsync_SkipsNonImportedPhotos()
     {
         var photo = CreatePhoto(latitude: 41.39, longitude: 2.16, dateTaken: new DateTime(2024, 3, 15));
@@ -128,7 +153,7 @@ public class OrganizeStepTests : IDisposable
         await new OrganizeStep().ExecuteAsync(CreateContext(), CancellationToken.None);
 
         var result = await _db.Photos.AsNoTracking().SingleAsync(p => p.Id == later.Id);
-        Assert.EndsWith("IMG_0001 (2).jpg", result.OutputPath);
+        Assert.EndsWith("20240315_000000_IMG_0001 (2).jpg", result.OutputPath);
     }
 
     [Fact]

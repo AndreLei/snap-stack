@@ -5,6 +5,8 @@ namespace SnapStack.Deduplicate.Tests.Detection;
 
 public class DuplicateGrouperTests
 {
+    private const long Busy = 0x5555555555555555;
+
     private static readonly DateTime BaseTime = new(2024, 3, 15, 10, 0, 0, DateTimeKind.Utc);
 
     [Fact]
@@ -50,6 +52,37 @@ public class DuplicateGrouperTests
     }
 
     [Fact]
+    public void Assign_ResaveWithDifferentDate_JoinsTheBurstOfItsOriginal()
+    {
+        var burst1 = CreatePhoto("burst1.jpg", fileHash: "h1", perceptualHash: Busy, fileSize: 300);
+        var burst2 = CreatePhoto("burst2.jpg", fileHash: "h2", perceptualHash: Busy ^ 0b0011_1111, fileSize: 200);
+        var shared = CreatePhoto("shared.jpg", fileHash: "h3", perceptualHash: Busy ^ 0b0000_0001, fileSize: 100);
+        shared.DateTaken = BaseTime.AddYears(1);
+        foreach (var photo in new[] { burst1, burst2, shared })
+            (photo.Width, photo.Height) = (4000, 3000);
+
+        DuplicateGrouper.Assign([burst1, burst2, shared], maxHammingDistance: 10);
+
+        Assert.Single(new[] { burst1, burst2, shared }.Select(p => p.DuplicateGroupId).Distinct());
+        Assert.NotNull(shared.DuplicateGroupId);
+        Assert.Single(new[] { burst1, burst2, shared }, p => p.IsPreferred);
+    }
+
+    [Fact]
+    public void Assign_ThresholdZero_OnlyGroupsIdenticalHashes()
+    {
+        var a = CreatePhoto("a.jpg", fileHash: "h1", perceptualHash: 0b0, fileSize: 300);
+        var b = CreatePhoto("b.jpg", fileHash: "h2", perceptualHash: 0b1, fileSize: 200);
+        foreach (var photo in new[] { a, b })
+            (photo.Width, photo.Height) = (4000, 3000);
+
+        DuplicateGrouper.Assign([a, b], maxHammingDistance: 0);
+
+        Assert.Null(a.DuplicateGroupId);
+        Assert.Null(b.DuplicateGroupId);
+    }
+
+    [Fact]
     public void Assign_ResetsStaleGroupsFromPreviousRun()
     {
         var photo = CreatePhoto("a.jpg", fileHash: "h1", perceptualHash: 0, fileSize: 100);
@@ -83,7 +116,7 @@ public class DuplicateGrouperTests
         FileName = fileName,
         FileHash = fileHash,
         PerceptualHash = perceptualHash,
-        DateTakenUtc = BaseTime,
+        DateTaken = BaseTime,
         FileSize = fileSize,
         Status = PhotoStatus.Organized
     };

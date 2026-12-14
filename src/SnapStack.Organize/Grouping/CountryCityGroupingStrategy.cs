@@ -2,9 +2,11 @@ using SnapStack.Core.Models;
 
 namespace SnapStack.Organize.Grouping;
 
+/// <summary>Location first: <c>ES/Barcelona/2024-03-15</c>.</summary>
 public class CountryCityGroupingStrategy : IGroupingStrategy
 {
-    private static readonly HashSet<char> InvalidFolderChars = [.. Path.GetInvalidFileNameChars()];
+    public IReadOnlyList<string> GetAlbumPaths(IReadOnlyList<PhotoRecord> photos)
+        => photos.Select(GetAlbumPath).ToList();
 
     public string GetAlbumPath(PhotoRecord photo)
     {
@@ -19,19 +21,9 @@ public class CountryCityGroupingStrategy : IGroupingStrategy
         if (!hasLocation)
             return Path.Combine("Unknown Location", datePart);
 
-        var country = !string.IsNullOrEmpty(photo.Country) ? SanitizeFolderName(photo.Country) : "Unknown Country";
-        var city = !string.IsNullOrEmpty(photo.City) ? SanitizeFolderName(photo.City) : "Unknown City";
+        var country = !string.IsNullOrEmpty(photo.Country) ? FolderName.Sanitize(photo.Country) : "Unknown Country";
+        var city = !string.IsNullOrEmpty(photo.City) ? FolderName.Sanitize(photo.City) : "Unknown City";
 
         return Path.Combine(country, city, datePart);
-    }
-
-    // GeoNames names can contain characters Windows rejects in folder names (e.g. '/', ':', '?'),
-    // and a trailing dot or space is silently stripped by Windows, so normalize both.
-    private static string SanitizeFolderName(string name)
-    {
-        var cleaned = new string(name.Select(c => InvalidFolderChars.Contains(c) ? '_' : c).ToArray())
-            .Trim()
-            .TrimEnd('.');
-        return cleaned.Length == 0 ? "_" : cleaned;
     }
 }

@@ -65,6 +65,9 @@ public class GeoNamesGeocoder : IReverseGeocoder
         var fields = line.Split('\t');
         if (fields.Length < 9) return null;
 
+        // PPLX entries are sections of a city (central Barcelona is "Eixample"); album names want the city itself.
+        if (fields[7] == "PPLX") return null;
+
         if (!double.TryParse(fields[4], System.Globalization.CultureInfo.InvariantCulture, out var lat) ||
             !double.TryParse(fields[5], System.Globalization.CultureInfo.InvariantCulture, out var lon))
             return null;

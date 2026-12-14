@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using SnapStack.Core.Configuration;
 using SnapStack.Core.Models;
 using SnapStack.Core.Pipeline;
 using SnapStack.Data.Repositories;
@@ -27,6 +28,10 @@ public class ImportStep : IPipelineStep
         var metadataReaders = context.Services.GetServices<IMetadataReader>().ToList();
         var logger = context.Services.GetService<ILogger<ImportStep>>() ?? NullLogger<ImportStep>.Instance;
 
+        if (File.Exists(Path.Combine(inputPath, SnapStackOptions.OutputMarkerFileName)))
+            logger.LogWarning("{InputPath} is a SnapStack export folder ({Marker} found); nothing in it is imported",
+                inputPath, SnapStackOptions.OutputMarkerFileName);
+
         // Skip by path, not content hash: identical copies in different folders (Takeout puts every
         // album photo in both "Photos from YYYY" and the album) must be stored so Deduplicate can group them.
         var knownPaths = await repo.GetOriginalPathsAsync(ct);
@@ -44,9 +49,17 @@ public class ImportStep : IPipelineStep
     private static IEnumerable<string> EnumerateImages(string inputPath)
     {
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+
+        // The marker's name starts with a dot, which Linux and macOS treat as hidden, and hidden files are skipped by default.
+        var markerOptions = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System };
+        var exportFolders = Directory.EnumerateFiles(inputPath, SnapStackOptions.OutputMarkerFileName, markerOptions)
+            .Select(marker => Path.GetDirectoryName(Path.GetFullPath(marker)) + Path.DirectorySeparatorChar)
+            .ToList();
+
         return Directory.EnumerateFiles(inputPath, "*", options)
             .Where(f => SupportedExtensions.Contains(Path.GetExtension(f)))
-            .Select(Path.GetFullPath);
+            .Select(Path.GetFullPath)
+            .Where(f => !exportFolders.Any(folder => f.StartsWith(folder, StringComparison.OrdinalIgnoreCase)));
     }
 
     private static async ValueTask<PhotoRecord?> ImportFileAsync(
@@ -64,14 +77,14 @@ public class ImportStep : IPipelineStep
                 FileName = Path.GetFileName(filePath),
                 FileHash = fileHash,
                 FileSize = new FileInfo(filePath).Length,
-                // Without a timezone source each date stands in for the other: a UTC-only (sidecar) time may put
-                // late-evening photos in a neighbouring day's album, a local-only (EXIF) time skews dedup windows by the offset.
+                // Without a local time (EXIF) the sidecar's UTC time stands in; there is no timezone lookup, so
+                // late-evening photos can land in the neighbouring day's album.
                 DateTaken = metadata?.DateTaken ?? metadata?.DateTakenUtc,
-                DateTakenUtc = metadata?.DateTakenUtc ?? metadata?.DateTaken,
                 Latitude = metadata?.Latitude,
                 Longitude = metadata?.Longitude,
                 Width = metadata?.Width,
                 Height = metadata?.Height,
+                Views = metadata?.Views,
                 Status = PhotoStatus.Imported
             };
         }

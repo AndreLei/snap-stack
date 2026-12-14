@@ -1,278 +1,122 @@
-# SnapStack - Photo Organization & Enhancement Pipeline
+# SnapStack - Design and Current State
 
-> **Status:** Design phase
-> **Created:** 2026-04-15
-> **Stack:** .NET (C#), SQLite, ONNX Runtime, ImageSharp
+> **Status:** Working. Import, Organize, Deduplicate and Export have run on a complete real Takeout export (42 archives, 42,307 photos) and every outcome was proofed by random samples.
+> **Created:** 2026-04-15, last revised 2026-12-14
+> **Stack:** .NET 10 (C#), SQLite (EF Core), Magick.NET, MetadataExtractor, ONNX Runtime, Spectre.Console. Tested on Windows and Linux (CI); macOS is expected to work but untested.
 
-## Overview
+## Goal
 
-SnapStack is a CLI tool that takes a Google Takeout photo export, organizes photos into albums by date and location, detects and merges duplicates, and enhances images using ML-based processing.
+Take a photo library, typically a Google Takeout export of tens of thousands of photos, and produce a smaller, sorted collection of printable candidates for a photo album: every day in its own folder, duplicates and near-duplicates reduced to their best shot, blurry, too-small and non-photo images set aside, and a short list of highlights per day. A person then picks the album photos from what is left.
 
-**Input:** Google Takeout extracted folder (photos + JSON sidecar metadata)
-**Output:** Organized folder structure with enhanced, deduplicated photos
+**Input:** any folder of photos; an extracted Google Takeout export adds sidecar metadata (dates, GPS, view counts). Only read, never modified.
+**Output:** a folder of album candidates, `_highlights`, a `_rejected` folder for review, and a SQLite database with the state of every photo.
 
 ## Design Decisions
 
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
-| Photo source | Google Takeout (local files) | Fast local reads, no API rate limits |
-| Interface | CLI (no UI for now) | Focus on processing pipeline, UI can be added later |
-| Location grouping | Country / City | Simple start, strategy is pluggable for finer granularity later |
-| Metadata priority | JSON sidecar first, EXIF fallback | Takeout JSON is most reliable; EXIF covers non-Takeout sources |
-| Enhancement | ML-based (ONNX), algorithmic fallback | Best results from ML; ImageSharp fallback if no model available |
-| Duplicate detection | Hash + perceptual similarity | Catches exact dupes, near-dupes, and burst/similar shots |
-| Architecture | Layered pipeline, independently runnable steps | Each layer can be run, tested, and developed separately |
-| Metadata store | SQLite | Lightweight, no setup, tracks photo state across re-runs |
-| Scale | ~20K photos, powerful machine | Can leverage GPU acceleration and aggressive parallelism |
+| Photo source | Local files: a Google Takeout export or any photo folder | Fast local reads, no API rate limits, photos never leave the machine |
+| Interface | CLI | The work is in the pipeline; a UI can come later |
+| Album folders | Date first: `2024/2024-03-15 Barcelona` | A trip stays together and photos without GPS sit next to the ones that have it. Location first (`ES/Barcelona/2024-03-15`) is still available as `--strategy country-city` |
+| File names | Capture time in front: `20240315_090000_IMG_0001.jpg` | A folder reads in the order things happened, whichever device took the photo |
+| Metadata priority | JSON sidecar first, EXIF fills gaps, field by field | The sidecar has what Google knows; EXIF covers what it lacks |
+| Duplicate detection | SHA-256, then 64-bit difference hash | Exact copies are certain; the hash catches re-saves and bursts |
+| Blur detection | Detail energy in the most detailed image tiles, weakest of four directions; used as a junk filter only | Catches black, blank and heavily smeared frames. The score depends on the subject as much as on focus, so mild blur cannot be told from a sharp photo of smooth surfaces; four other metrics tried on labelled real photos did no better |
+| Rejects | Copied to `_rejected/<reason>/`, never dropped | Thresholds are estimates; every decision stays reviewable and reversible |
+| Image library | Magick.NET only | Reads HEIC; ImageSharp was removed (license-key enforcement from 3.2, open advisories in 3.1) |
+| Metadata store | SQLite, schema via `EnsureCreated` | No setup; no migrations yet, so a schema change means deleting the database |
+| Face models | YuNet (OpenCV Zoo, MIT) for faces and eye positions, OpenVINO open-closed-eye-0001 (Apache-2.0) for eye state, both through ONNX Runtime | Free for any use. The first detector, InsightFace SCRFD, was replaced because its weights are licensed for non-commercial research only |
+| Scale | 100,000 photos on one machine | Parallel per-photo work, single batching writer, resumable steps |
 
 ## Solution Structure
 
 ```
-snap-stack/
-├── src/
-│   ├── SnapStack.CLI/              # Console app entry point, command routing
-│   ├── SnapStack.Core/             # Shared models, interfaces, pipeline engine
-│   ├── SnapStack.Data/             # SQLite context, repositories
-│   ├── SnapStack.Import/           # Takeout ingestion (JSON + EXIF parsing)
-│   ├── SnapStack.Organize/         # Date + location grouping into albums
-│   ├── SnapStack.Deduplicate/      # Perceptual hashing, similarity scoring
-│   ├── SnapStack.Enhance/          # ML-based image enhancement (ONNX)
-│   └── SnapStack.Export/           # Output organized folder structure
-└── tests/
-    ├── SnapStack.Import.Tests/
-    ├── SnapStack.Organize.Tests/
-    ├── SnapStack.Deduplicate.Tests/
-    └── SnapStack.Enhance.Tests/
+src/
+  SnapStack.CLI/          commands, composition root, progress display, file logging
+  SnapStack.Core/         PhotoRecord, options, IPipelineStep, ParallelBatchRunner
+  SnapStack.Data/         EF Core context and PhotoRepository
+  SnapStack.Import/       file scan, Takeout sidecar matching, EXIF, SHA-256
+  SnapStack.Organize/     reverse geocoding, album folder strategies, output paths
+  SnapStack.Deduplicate/  image analysis (hash + sharpness), face and eye analysis, duplicate grouping
+  SnapStack.Export/       outcome rules, highlights, copying and hard links
+tests/                    one test project per layer
+samples/                  demo library generator and run-demo.ps1
+input/                    photos to process (git-ignored)
+runs/                     one folder per `run` (git-ignored)
 ```
 
-Each layer is a separate class library implementing `IPipelineStep`. The CLI wires them via dependency injection.
+Each layer implements `IPipelineStep`; the CLI wires them with dependency injection. A step picks up photos by `Status` (Imported → Organized → Deduplicated → Exported), saves in batches, and can be interrupted and re-run.
 
-## Key Libraries
+## Layers
 
-| Library | Purpose |
-|---------|---------|
-| MetadataExtractor | Read EXIF metadata from images |
-| System.Text.Json | Parse Takeout JSON sidecar files |
-| SixLabors.ImageSharp | Image manipulation, algorithmic enhancement fallback |
-| Microsoft.ML.OnnxRuntime | Run ML models for enhancement and similarity |
-| Microsoft.Data.Sqlite | SQLite database access |
-| Spectre.Console | Rich CLI output, progress bars, command routing |
+### Import
 
-## Core Model
+- Recursively finds jpg, png, heic/heif, webp, bmp, tiff, gif. Videos are ignored.
+- Skips files whose path is already in the database, so later exports can be added to the same folder.
+- Finds the Takeout sidecar despite its naming variants: `.json`, `.supplemental-metadata.json`, names truncated around 51 characters, `(1)` suffixes, `-edited` copies sharing the original's sidecar. When archive parts are extracted side by side, the same album folder of every part is searched, never outside the import folder.
+- Stores the local capture time (EXIF), which drives album dates and burst windows; without it the sidecar's UTC time stands in.
+- Stores exact copies as separate rows; Deduplicate groups them.
+- Stores the sidecar's `imageViews` (how often the photo was opened in Google Photos) for the highlights. Favourites are not used: only 5 of 42,307 photos were marked.
 
-### PhotoRecord (SQLite)
+### Organize
 
-| Field | Type | Source |
-|-------|------|--------|
-| Id | GUID | Generated |
-| OriginalPath | string | File system |
-| FileName | string | File system |
-| DateTaken | DateTime? | JSON sidecar, EXIF fallback |
-| Latitude | double? | JSON sidecar, EXIF fallback |
-| Longitude | double? | JSON sidecar, EXIF fallback |
-| Country | string? | Reverse geocoded |
-| City | string? | Reverse geocoded |
-| FileHash | string | SHA256 of file bytes |
-| PerceptualHash | string? | Computed during dedup |
-| DuplicateGroupId | GUID? | Set during dedup |
-| IsPreferred | bool | Best photo in duplicate group |
-| EnhancementStatus | enum | None / Pending / Completed / Failed |
-| OutputPath | string? | Final organized path |
-| Status | enum | Imported / Organized / Deduplicated / Enhanced / Exported |
+- Reverse geocodes GPS coordinates against GeoNames `cities15000.txt` (nearest city, offline). City districts (feature code PPLX) are skipped so central Barcelona is "Barcelona", not "Eixample".
+- `DateGroupingStrategy` (default): `yyyy/yyyy-MM-dd City`, the city being the most common one among that day's photos; `Undated` for photos without a date.
+- `CountryCityGroupingStrategy`: `ES/Barcelona/2024-03-15`, with `Unknown Location`, `Unknown Date` and `Unsorted` fallbacks.
+- Only computes `OutputPath`; no files are touched. Name collisions get ` (2)`, ` (3)`.
 
-### Pipeline Interface
+### Deduplicate
 
-```csharp
-public interface IPipelineStep
-{
-    string Name { get; }
-    Task ExecuteAsync(PipelineContext context, CancellationToken ct);
-}
-```
+One decode per photo at 1024 px or less (JPEG shrink-on-load, orientation applied) yields:
 
-`PipelineContext` holds config (input/output dirs, options) and provides access to the database. The engine runs steps in sequence, with progress reporting via Spectre.Console. Each step only processes photos at the appropriate `Status`, so re-runs skip already-processed items.
+- **Perceptual hash:** the image averaged to 9x8 cells, one bit per horizontally adjacent pair.
+- **Sharpness:** second-derivative energy along four directions per tile of an 8x8 grid; over the six most detailed tiles, the mean energy of the weakest direction.
 
-## Layer Details
+Groups are rebuilt from scratch on every run from three kinds of links:
 
-### Layer 1: Import
+1. **Exact:** same SHA-256.
+2. **Re-save:** hash distance of at most 4 and the same aspect ratio (2% tolerance), between photos taken more than an hour apart or undated (closer ones are left to the burst rule, which does not chain). Covers messenger and edited copies whose date differs or is missing. Hashes without structure (blank frames, paper, screens: fewer than 12 bit changes along their rows) are left out, because they match each other whatever the photos show.
+3. **Burst:** hash distance of at most `--threshold` (default 10) within one hour, or 1.6 times that (16) within 10 seconds, anchored on the first photo of the group so a slowly changing series does not chain together. Times are compared on the local clock, which nearly every camera photo has in EXIF; the UTC time needs a sidecar that many photos lack. A hash without structure only counts within the 10 seconds.
 
-- Recursively scans input directory for image files (jpg, png, heic, webp, etc.)
-- For each image, looks for a matching `.json` sidecar file (Takeout naming: `photo.jpg.json` or `photo.json`)
-- Parses JSON sidecar for timestamp, GPS coordinates, description
-- Falls back to EXIF via MetadataExtractor if JSON is missing or incomplete
-- Computes SHA256 file hash for exact duplicate detection
-- Inserts `PhotoRecord` with `Status = Imported`
-- Skips files already in the DB (by original path + file hash)
-- **Reverse geocoding:** Uses an offline reverse geocoder (local GeoNames dataset) to convert lat/long to country/city. No network dependency for bulk processing.
+Within a group the preferred photo is one that passes the blur cutoff (otherwise the group would have nothing in the album while a sharp shot of the same moment sits in `_rejected/similar`), then has the highest resolution, then the most faces with open eyes net of faces with closed eyes, then the highest sharpness, then the largest file. Byte-identical copies of a better-ranked photo are marked Exact, the other members Similar.
 
-### Layer 2: Organize
+**Faces** are checked only in groups holding different files, once per distinct file (about 26k of 42k photos, roughly half an hour once; the counts are stored): a second decode at 1600 px, YuNet finds faces and eye positions at 960 px with a confidence cutoff of 0.6, OpenVINO open-closed-eye-0001 judges each eye from a 32 px patch levelled with the eye line. On 400 real photos, OpenCV's default cutoff of 0.9 missed faces in 28% of the photos that had them; at 0.6 and 960 px YuNet finds about as many faces as the larger SCRFD model did, and 61% get a clear open/closed verdict (58% at 640 px). Faces narrower than half the largest face (bystanders) and eyes under 16 px are ignored. A face counts as open when both eyes are at least 90% likely open, as closed when both are at most 10%; anything between (a turned head with one hidden eye, a squint, a glance down) counts as neither, so near-identical shots fall through to sharpness instead of trading places on noise. In samples, "clearly closed" was mostly sunglasses and people looking down, and only sometimes a true blink. The YuNet model is checked into `src/SnapStack.Deduplicate/Faces/Models/` with its license; the eye model comes from the `FaceAiSharp.Models.OpenVino.open-closed-eye-0001` NuGet package (model file only).
 
-- Reads all photos with `Status = Imported`
-- Groups by Country / City / Date using a pluggable strategy
-- Output structure: `{Country}/{City}/{YYYY-MM-DD}/photo.jpg`
-- `Unknown Location/{YYYY-MM-DD}/` for photos without GPS data
-- `{Country}/{City}/Unknown Date/` for photos without timestamps
-- `Unsorted/` for photos missing both
+### Export
 
-**Grouping is pluggable:**
+Decides per photo, in this order: exact copy (not copied), similar (`_rejected/similar`), not a camera photo by file name (`_rejected/screenshots`, `collages`, `social`; on the real library these names matched only screenshots, memes and app collages, while Messenger's `received_` photos are real moments and stay), longer side under `--min-long-edge` (default 900, `_rejected/small`), sharpness under `--min-sharpness` (default 8, `_rejected/blurry`), otherwise kept in its album folder. Unknown size or sharpness never rejects a photo.
 
-```csharp
-public interface IGroupingStrategy
-{
-    string GetAlbumPath(PhotoRecord photo);
-}
-```
+Every run decides all photos again and moves only the files whose outcome changed (into a folder without the `.snapstack-output` marker everything is placed, since the stored outcomes describe another folder), so thresholds can be tuned after the fact and files the user deleted from the output stay deleted. Files are written under a temporary name and renamed into place. `--link` creates hard links instead of copies (`CreateHardLinkW` on Windows, `link(2)` on Linux and macOS).
 
-Default: `CountryCityGroupingStrategy`. Swap in proximity-based or landmark-level strategies later without touching other code.
+`_highlights/` is rebuilt from the kept photos on every run: per album folder the ceiling of the square root of its photo count, ranked by Google Photos views, then open-eyed faces, then sharpness. Views are compared within a day, so old photos with years of views do not crowd out recent ones.
 
-This layer only computes and stores `OutputPath` on the `PhotoRecord`. It does NOT copy/move files (that's Export). Keeps organize fast and non-destructive.
+The output folder gets a `.snapstack-output` marker; Import skips any folder containing one, so an output folder inside the library is never imported. Export refuses an output folder that contains library photos, since the marker would hide the library from Import and export's renames and deletes would happen among the originals.
 
-Updates status to `Organized`.
+## Known gaps
 
-### Layer 3: Deduplicate
+- **Mild blur is not detected.** Soft and motion-blurred photos that still hold some contrast are kept.
+- **"Closed eyes" mostly means sunglasses or looking down.** Within a burst that still favours the shot looking at the camera, but true blinks are a minority of what the eye model catches. Smiles and expressions are not judged.
+- **Series that look alike collapse.** Scans, slides, documents, or near-identical portraits taken one after another against the same background end up with few keepers (one real series: 14 of 52 kept). The rest are in `_rejected/similar`.
+- **Highlights do not spread across a day:** three near-identical shots of one scene can all win over a different moment of the same day.
+- **Screenshots, memes and collages are recognized by file name only.** Ones saved under other names (a meme forwarded through WhatsApp, a screenshot from another app) stay in the album.
+- **`deduplicate` and `export` must get the same `--min-sharpness`**, or a group's keeper can still be set aside as blurry; `run` passes one value to both.
+- **One output folder per database:** the stored outcomes describe the last folder exported to. Exporting to a new folder writes everything, but going back to an earlier folder afterwards leaves it partly out of date.
+- **Thresholds rest on one library** (42,307 phone photos, 2013–2026).
+- **HEIC has never been decoded in a test** (Magick.NET cannot write HEIC fixtures).
+- **Missing metadata is normal.** Sidecars are spread over the archive parts; until all parts are present most photos have none, and without GPS a day folder carries no place name. `Archive` album photos are imported like any others; videos are ignored.
+- **Late-evening photos** whose only date is the sidecar's UTC time can land in the neighbouring day's folder; there is no timezone lookup.
+- **Flat images** (black frames, blank screenshots) hash alike and can be grouped as similar to each other. They also score as blurry, so they are rejected either way.
+- **Re-save links are transitive** across dates: the same view photographed on different days with nearly identical hashes joins into one group (seen with screenshots of the same screen).
+- **Incremental imports and day folders:** the day's city is chosen from the batch being organized, so photos of an already organized day imported later can land in a second folder for that day.
+- **Regrouping is not one transaction:** a crash while Deduplicate saves leaves old and new groups mixed until Deduplicate runs again.
+- **No migrations:** a `PhotoRecord` change means deleting the database and running again.
+- **Not built from the original plan:** `--move` and `--dry-run` export modes, `_report.json`, EXIF rewriting on export.
 
-**Two-pass approach:**
+## Later, if needed
 
-**Pass 1 - Exact duplicates:**
-- Group photos by SHA256 `FileHash` (already computed at import)
-- Same hash = identical file regardless of filename
-- Fast, zero false positives
-
-**Pass 2 - Near-duplicates & similar shots:**
-- Compute perceptual hashes (pHash / difference hash) using ImageSharp
-- Compare using Hamming distance; photos below configurable threshold are "similar"
-- **Blocking strategy** to avoid O(n^2): only compare photos within the same time window (+/-1 hour) and same location cluster
-- Catches burst shots, re-saves, different compressions
-
-**Duplicate group resolution:**
-- Each group gets a `DuplicateGroupId`
-- Auto-select preferred photo: highest resolution, largest file size, earliest filename
-- `IsPreferred = true` on winner; others flagged but not deleted
-- User can review duplicate groups via CLI report or JSON output
-
-Updates status to `Deduplicated`.
-
-### Layer 4: Enhance
-
-**Architecture:**
-
-```csharp
-public interface IImageEnhancer
-{
-    string Name { get; }
-    Task<EnhanceResult> EnhanceAsync(string inputPath, string outputPath, CancellationToken ct);
-}
-```
-
-- Only processes preferred photos (`IsPreferred = true`)
-- Runs enhancers in sequence; saves enhanced version alongside original (never overwrites source)
-- Naming: `photo_enhanced.jpg` (configurable)
-
-**ML approach:**
-- ONNX Runtime for pre-trained models
-- Candidates: Real-ESRGAN (upscaling/enhancement), Zero-DCE (low-light), general tone correction models
-- Models stored in `models/` directory, downloaded on first run or bundled
-- Start with a single general-purpose model, add specialized ones later
-
-**Fallback (no ML model available):**
-- ImageSharp algorithmic corrections: auto white balance, histogram equalization, basic sharpening
-
-Updates `EnhancementStatus` and `Status = Enhanced`.
-
-### Layer 5: Export
-
-- Exports preferred photos (non-duplicates) to organized folder structure
-- Uses enhanced version if available, otherwise original
-- Preserves original EXIF metadata in exported files
-- Generates summary report (`_report.json`): total photos, albums created, duplicates found, photos enhanced
-
-**Export modes (CLI flags):**
-- `--copy` (default) - copies files, source untouched
-- `--move` - moves files, frees disk space (destructive)
-- `--dry-run` - prints plan without touching anything
-
-**Output example:**
-```
-output/
-├── Spain/
-│   └── Barcelona/
-│       ├── 2024-03-15/
-│       │   ├── IMG_001_enhanced.jpg
-│       │   └── IMG_002_enhanced.jpg
-│       └── 2024-03-16/
-│           └── IMG_003.jpg
-├── Unknown Location/
-│   └── 2024-04-01/
-│       └── IMG_050.jpg
-└── _report.json
-```
-
-Updates status to `Exported`.
-
-## CLI Commands
-
-```
-snap-stack import --input <takeout-folder> [--db <path>]
-snap-stack organize [--strategy country-city] [--db <path>]
-snap-stack deduplicate [--threshold 0.9] [--db <path>]
-snap-stack enhance [--model <name>] [--fallback-algorithmic] [--db <path>]
-snap-stack export --output <folder> [--copy|--move|--dry-run] [--db <path>]
-snap-stack run --input <takeout-folder> --output <folder>   # full pipeline
-snap-stack status [--db <path>]                              # show progress summary
-```
-
-**Global options:**
-- `--db` defaults to `snapstack.db` in current directory
-- `--verbose` for detailed logging
-- `--parallel <n>` to control concurrency (defaults to CPU count)
-
-Each command shows a Spectre.Console progress bar with photo count and ETA.
-
-## Implementation Phases
-
-### Phase 1: Foundation
-- [ ] Solution scaffolding and project structure
-- [ ] Core models, interfaces, pipeline engine
-- [ ] SQLite schema and data layer
-- [ ] CLI command routing with Spectre.Console
-
-### Phase 2: Import
-- [ ] Google Takeout folder scanner
-- [ ] JSON sidecar parser
-- [ ] EXIF metadata reader (MetadataExtractor)
-- [ ] SHA256 file hashing
-- [ ] Offline reverse geocoding (GeoNames)
-
-### Phase 3: Organize
-- [ ] IGroupingStrategy interface
-- [ ] CountryCityGroupingStrategy implementation
-- [ ] OutputPath computation
-- [ ] Handle missing metadata edge cases
-
-### Phase 4: Deduplicate
-- [ ] Exact duplicate detection (SHA256 grouping)
-- [ ] Perceptual hash computation
-- [ ] Similarity comparison with blocking strategy
-- [ ] Duplicate group resolution (prefer best quality)
-- [ ] Duplicate review report
-
-### Phase 5: Enhance
-- [ ] IImageEnhancer interface
-- [ ] ONNX Runtime integration
-- [ ] Research and integrate best open-source enhancement model
-- [ ] ImageSharp algorithmic fallback
-- [ ] Enhanced file output alongside originals
-
-### Phase 6: Export
-- [ ] File copy/move to organized structure
-- [ ] EXIF preservation
-- [ ] Summary report generation
-- [ ] Dry-run mode
-
-### Future Considerations
-- UI layer (web-based album viewer)
-- Google Photos API integration (direct pull without Takeout)
-- More granular location grouping (landmarks, proximity clusters)
-- Additional ML models (specialized enhancers)
-- Face detection / people-based albums
-- Video file support
+- Contact-sheet or HTML report of duplicate groups and rejects for faster review.
+- Document detection, and screenshot detection beyond file names.
+- Highlights spread over the moments of a day.
+- Video and RAW support.
+- Image enhancement (upscaling, low-light) of the kept photos.
+- UI for reviewing and picking.

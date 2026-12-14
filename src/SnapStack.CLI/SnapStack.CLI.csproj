@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\SnapStack.Core\SnapStack.Core.csproj" />
@@ -6,6 +6,7 @@
     <ProjectReference Include="..\SnapStack.Import\SnapStack.Import.csproj" />
     <ProjectReference Include="..\SnapStack.Organize\SnapStack.Organize.csproj" />
     <ProjectReference Include="..\SnapStack.Deduplicate\SnapStack.Deduplicate.csproj" />
+    <ProjectReference Include="..\SnapStack.Export\SnapStack.Export.csproj" />
   </ItemGroup>
 
   <ItemGroup>

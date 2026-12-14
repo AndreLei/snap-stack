@@ -29,8 +29,8 @@ public class SnapStackDbContext : DbContext
             entity.HasIndex(p => new { p.DuplicateGroupId, p.IsPreferred });
             entity.HasIndex(p => new { p.Status, p.DateTaken });
             entity.Property(p => p.Status).HasConversion<string>();
-            entity.Property(p => p.EnhancementStatus).HasConversion<string>();
             entity.Property(p => p.DuplicateKind).HasConversion<string>();
+            entity.Property(p => p.ExportOutcome).HasConversion<string>();
         });
     }
 }

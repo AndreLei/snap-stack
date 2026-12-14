@@ -8,8 +8,13 @@ namespace SnapStack.Import.Metadata;
 /// versions: <c>photo.jpg.json</c>, <c>photo.json</c>, <c>photo.jpg.supplemental-metadata.json</c>,
 /// names truncated to ~51 characters, <c>photo.jpg(1).json</c> for <c>photo(1).jpg</c>, and
 /// <c>-edited</c> copies that share the original's sidecar.
+/// <para>
+/// A large export arrives as several archives, and a photo's sidecar is often in a different archive than the
+/// photo. When the archives are extracted side by side (<c>part-001/Takeout/...</c>, <c>part-002/Takeout/...</c>)
+/// the same album folder of every part is searched, but never outside the search root (the import folder).
+/// </para>
 /// </summary>
-public partial class TakeoutSidecarLocator
+public partial class TakeoutSidecarLocator(string searchRoot)
 {
     private const string SupplementalSuffix = ".supplemental-metadata";
     private const string EditedSuffix = "-edited";
@@ -17,12 +22,19 @@ public partial class TakeoutSidecarLocator
     // Below this length a partial name is too ambiguous to be a truncated sidecar (e.g. "IMG_1" vs "IMG_12.jpg").
     private const int MinTruncatedStemLength = 40;
 
-    private readonly ConcurrentDictionary<string, string[]> _jsonFilesByDirectory = new(StringComparer.OrdinalIgnoreCase);
+    private const string TakeoutFolderName = "Takeout";
+
+    private readonly string _searchRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(searchRoot));
+
+    // Per photo folder: sidecar file name → full path, across all parts of the export, plus the names as an array
+    // for the prefix searches.
+    private readonly ConcurrentDictionary<string, (Dictionary<string, string> Paths, string[] Names)> _sidecarsByDirectory =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public string? Find(string imagePath)
     {
         var directory = Path.GetDirectoryName(imagePath) ?? ".";
-        var jsonFiles = _jsonFilesByDirectory.GetOrAdd(directory, ListJsonFiles);
+        var (sidecars, jsonFiles) = _sidecarsByDirectory.GetOrAdd(directory, ListSidecars);
         if (jsonFiles.Length == 0) return null;
 
         var (baseName, duplicateSuffix) = SplitDuplicateSuffix(Path.GetFileName(imagePath));
@@ -31,7 +43,7 @@ public partial class TakeoutSidecarLocator
         if (match is null && TryStripEdited(baseName, out var originalName))
             match = FindFor(originalName, duplicateSuffix, jsonFiles);
 
-        return match is null ? null : Path.Combine(directory, match);
+        return match is null ? null : sidecars[match];
     }
 
     private static string? FindFor(string baseName, string duplicateSuffix, string[] jsonFiles)
@@ -99,19 +111,67 @@ public partial class TakeoutSidecarLocator
         return false;
     }
 
-    private static string[] ListJsonFiles(string directory)
+    // The photo's own folder comes first, so its sidecar wins if two parts hold one with the same name.
+    private (Dictionary<string, string> Paths, string[] Names) ListSidecars(string directory)
     {
+        var sidecars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var folder in SameFolderInAllParts(directory))
+        {
+            try
+            {
+                foreach (var path in Directory.EnumerateFiles(folder, "*.json"))
+                    sidecars.TryAdd(Path.GetFileName(path), path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // An unreadable folder only means its sidecars are not used.
+            }
+        }
+
+        return (sidecars, sidecars.Keys.ToArray());
+    }
+
+    /// <summary>
+    /// For <c>X/part-001/Takeout/Google Photos/Album</c>: that folder, then <c>X/*/Takeout/Google Photos/Album</c>,
+    /// as long as X is the search root or inside it. An export extracted straight into the root has no sibling parts.
+    /// </summary>
+    private IEnumerable<string> SameFolderInAllParts(string directory)
+    {
+        yield return directory;
+
+        var takeoutIndex = directory.LastIndexOf(
+            Path.DirectorySeparatorChar + TakeoutFolderName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        if (takeoutIndex <= 0) yield break;
+
+        var partRoot = directory[..takeoutIndex];
+        var relative = directory[(takeoutIndex + 1)..];
+        var partsParent = Path.GetDirectoryName(partRoot);
+        if (partsParent is null || !IsWithinSearchRoot(partsParent)) yield break;
+
+        IEnumerable<string> parts;
         try
         {
-            return Directory.EnumerateFiles(directory, "*.json")
-                .Select(Path.GetFileName)
-                .OfType<string>()
-                .ToArray();
+            parts = Directory.EnumerateDirectories(partsParent).ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return [];
+            yield break;
         }
+
+        foreach (var part in parts)
+        {
+            var candidate = Path.Combine(part, relative);
+            if (!candidate.Equals(directory, StringComparison.OrdinalIgnoreCase) && Directory.Exists(candidate))
+                yield return candidate;
+        }
+    }
+
+    private bool IsWithinSearchRoot(string folder)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        return full.Equals(_searchRoot, StringComparison.OrdinalIgnoreCase)
+            || full.StartsWith(_searchRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     [GeneratedRegex(@"^(?<name>.+?)(?<dup>\(\d+\))(?<ext>\.[^.]+)$")]

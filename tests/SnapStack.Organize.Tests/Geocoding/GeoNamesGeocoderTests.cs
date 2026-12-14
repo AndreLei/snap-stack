@@ -32,6 +32,18 @@ public class GeoNamesGeocoderTests : IDisposable
     }
 
     [Fact]
+    public async Task Lookup_PointInsideCityDistrict_ReturnsTheCityNotTheDistrict()
+    {
+        var filePath = CreateGeoNamesFile(
+            "3128760\tBarcelona\tBarcelona\t\t41.38879\t2.15899\tP\tPPLA\tES\t\t\t\t\t\t1620343\t12\t\t\t",
+            "6690786\tDreta de l'Eixample\tDreta de l'Eixample\t\t41.39606\t2.16688\tP\tPPLX\tES\t\t\t\t\t\t43715\t48\t\t\t");
+
+        var geocoder = await GeoNamesGeocoder.LoadAsync(filePath);
+
+        Assert.Equal("Barcelona", geocoder.Lookup(41.396, 2.167)!.Value.City);
+    }
+
+    [Fact]
     public async Task Lookup_EmptyFile_ReturnsNull()
     {
         var filePath = CreateGeoNamesFile();

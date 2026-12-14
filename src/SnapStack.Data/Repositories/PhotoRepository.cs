@@ -45,6 +45,12 @@ public class PhotoRepository : IPhotoRepository
             .Select(g => new { Status = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.Status, x => x.Count, ct);
 
+        var byOutcome = await _db.Photos
+            .Where(p => p.ExportOutcome != ExportOutcome.None)
+            .GroupBy(p => p.ExportOutcome)
+            .Select(g => new { Outcome = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Outcome, x => x.Count, ct);
+
         var withErrors = await _db.Photos.CountAsync(p => p.LastError != null, ct);
         var groups = await _db.Photos
             .Where(p => p.DuplicateGroupId != null)
@@ -54,7 +60,7 @@ public class PhotoRepository : IPhotoRepository
         var exact = await _db.Photos.CountAsync(p => p.DuplicateKind == DuplicateKind.Exact, ct);
         var similar = await _db.Photos.CountAsync(p => p.DuplicateKind == DuplicateKind.Similar, ct);
 
-        return new PhotoSummary(byStatus, withErrors, groups, exact, similar);
+        return new PhotoSummary(byStatus, byOutcome, withErrors, groups, exact, similar);
     }
 
     // The tracker is cleared around every batch: EF scans all tracked entities on each SaveChanges,

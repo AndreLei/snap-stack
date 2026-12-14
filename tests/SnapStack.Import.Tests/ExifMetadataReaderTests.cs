@@ -1,6 +1,4 @@
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Metadata.Profiles.Exif;
-using SixLabors.ImageSharp.PixelFormats;
+using ImageMagick;
 using SnapStack.Import.Metadata;
 
 namespace SnapStack.Import.Tests;
@@ -38,8 +36,8 @@ public class ExifMetadataReaderTests : IDisposable
     public void Read_WithNoExif_ReturnsNull()
     {
         var imagePath = Path.Combine(_tempDir, "plain.jpg");
-        using var image = new Image<Rgba32>(1, 1);
-        image.SaveAsJpeg(imagePath);
+        using var image = new MagickImage(MagickColors.Gray, 1, 1);
+        image.Write(imagePath);
 
         var reader = new ExifMetadataReader();
         var metadata = reader.Read(imagePath);
@@ -49,32 +47,22 @@ public class ExifMetadataReaderTests : IDisposable
     }
 
     [Fact]
-    public void Read_WithOffsetTimeOriginal_ComputesUtc()
+    public void Read_WithOffsetTimeOriginal_KeepsTheLocalClockTime()
     {
         var imagePath = CreateTestImageWithExif("2024:03:15 14:30:00", 41.3851, 2.1734, offset: "+02:00");
 
         var metadata = new ExifMetadataReader().Read(imagePath);
 
         Assert.Equal(new DateTime(2024, 3, 15, 14, 30, 0), metadata!.DateTaken);
-        Assert.Equal(new DateTime(2024, 3, 15, 12, 30, 0, DateTimeKind.Utc), metadata.DateTakenUtc);
-    }
-
-    [Fact]
-    public void Read_WithoutOffset_LeavesUtcUnknown()
-    {
-        var imagePath = CreateTestImageWithExif("2024:03:15 14:30:00", 41.3851, 2.1734);
-
-        var metadata = new ExifMetadataReader().Read(imagePath);
-
-        Assert.Null(metadata!.DateTakenUtc);
+        Assert.Null(metadata.DateTakenUtc);
     }
 
     [Fact]
     public void Read_ReadsImageDimensions()
     {
         var imagePath = Path.Combine(_tempDir, "sized.jpg");
-        using (var image = new Image<Rgba32>(320, 240))
-            image.SaveAsJpeg(imagePath);
+        using (var image = new MagickImage(MagickColors.Gray, 320, 240))
+            image.Write(imagePath);
 
         var metadata = new ExifMetadataReader().Read(imagePath);
 
@@ -85,9 +73,9 @@ public class ExifMetadataReaderTests : IDisposable
     private string CreateTestImageWithExif(string dateTime, double latitude, double longitude, string? offset = null)
     {
         var imagePath = Path.Combine(_tempDir, $"exif_{Guid.NewGuid()}.jpg");
-        using var image = new Image<Rgba32>(100, 100);
+        using var image = new MagickImage(MagickColors.Gray, 100, 100);
 
-        var exif = image.Metadata.ExifProfile ?? new ExifProfile();
+        var exif = new ExifProfile();
         exif.SetValue(ExifTag.DateTimeOriginal, dateTime);
         if (offset is not null)
             exif.SetValue(ExifTag.OffsetTimeOriginal, offset);
@@ -98,8 +86,8 @@ public class ExifMetadataReaderTests : IDisposable
         exif.SetValue(ExifTag.GPSLongitude, ToExifGpsRational(longitude));
         exif.SetValue(ExifTag.GPSLongitudeRef, longitude >= 0 ? "E" : "W");
 
-        image.Metadata.ExifProfile = exif;
-        image.SaveAsJpeg(imagePath);
+        image.SetProfile(exif);
+        image.Write(imagePath);
         return imagePath;
     }
 

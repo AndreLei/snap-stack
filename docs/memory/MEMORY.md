@@ -1,6 +1,0 @@
-- [Project overview](project_overview.md) — .NET CLI photo pipeline from Google Takeout, spec at docs/plan.md
-- [Phase 1 progress](phase1_progress.md) — Complete (Foundation + Import). Some file locations since moved in phase 2.
-- [Phase 2 progress](phase2_progress.md) — Complete (Organize + Deduplicate).
-- [Scale hardening](scale_hardening.md) — 2026-10-11 rework for thousands of photos; supersedes several phase-2 decisions; next: replace ImageSharp with Magick.NET, then test on real photos.
-- [User preferences](user_preferences.md) — Prefers .NET/C#, SOLID, pragmatic, powerful machine
-- [Commits](../../.claude/projects/C--Personal-Projects-snap-stack/memory/feedback_commits.md) — User handles git commits themselves, don't commit on their behalf

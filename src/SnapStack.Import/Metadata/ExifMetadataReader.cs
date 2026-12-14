@@ -1,4 +1,3 @@
-using System.Globalization;
 using MetadataExtractor;
 using MetadataExtractor.Formats.Exif;
 using MetadataExtractor.Formats.Heif;
@@ -15,7 +14,7 @@ public class ExifMetadataReader : IMetadataReader
         try
         {
             var directories = ImageMetadataReader.ReadMetadata(imagePath);
-            var (local, utc) = ReadDate(directories);
+            var local = ReadDate(directories);
             var (lat, lon) = ReadGps(directories);
             var (width, height) = ReadDimensions(directories);
 
@@ -25,7 +24,6 @@ public class ExifMetadataReader : IMetadataReader
             return new PhotoMetadata
             {
                 DateTaken = local,
-                DateTakenUtc = utc,
                 Latitude = lat,
                 Longitude = lon,
                 Width = width,
@@ -38,30 +36,12 @@ public class ExifMetadataReader : IMetadataReader
         }
     }
 
-    private static (DateTime? Local, DateTime? Utc) ReadDate(IReadOnlyList<MetadataExtractor.Directory> directories)
+    // The camera's wall-clock time; that is what album dates and burst windows use.
+    private static DateTime? ReadDate(IReadOnlyList<MetadataExtractor.Directory> directories)
     {
         var subIfd = directories.OfType<ExifSubIfdDirectory>().FirstOrDefault();
-        if (subIfd is null || !subIfd.TryGetDateTime(ExifDirectoryBase.TagDateTimeOriginal, out var local))
-            return (null, null);
-
-        local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
-        var offset = ParseOffset(subIfd.GetString(ExifDirectoryBase.TagTimeZoneOriginal));
-        DateTime? utc = offset.HasValue ? DateTime.SpecifyKind(local - offset.Value, DateTimeKind.Utc) : null;
-
-        return (local, utc);
-    }
-
-    /// <summary>Parses EXIF OffsetTimeOriginal values such as "+02:00" or "-05:30".</summary>
-    private static TimeSpan? ParseOffset(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return null;
-
-        var trimmed = value.Trim();
-        var sign = trimmed[0] switch { '-' => -1, '+' => 1, _ => 0 };
-        if (sign == 0) return null;
-
-        return TimeSpan.TryParseExact(trimmed[1..], @"hh\:mm", CultureInfo.InvariantCulture, out var span)
-            ? sign * span
+        return subIfd is not null && subIfd.TryGetDateTime(ExifDirectoryBase.TagDateTimeOriginal, out var local)
+            ? DateTime.SpecifyKind(local, DateTimeKind.Unspecified)
             : null;
     }
 
