@@ -303,7 +303,8 @@ docs/plan.md              design, decisions and known gaps
 ## Contributing
 
 Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md): changes to a heuristic should come with
-evidence from real photos, and **please never attach your own photos** to an issue.
+evidence from real photos, and **please never attach your own photos** to an issue. Security problems go through private
+reporting instead of an issue; see [SECURITY.md](SECURITY.md).
 
 ## License and credits
 

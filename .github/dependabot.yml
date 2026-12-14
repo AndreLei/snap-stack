@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # NuGet packages of every project in the solution. Minor and patch updates arrive as one weekly pull request.
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  # Actions used by the CI workflow.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
