@@ -14,6 +14,12 @@ pwsh samples/run-demo.ps1   # end-to-end run on a generated 16-photo library (Wi
 
 CI runs the tests on Windows and Linux for every pull request.
 
+## How changes reach `main`
+
+`main` is protected: nobody pushes to it directly, the maintainer included. Every change arrives through a pull
+request, and a pull request can only be merged after the maintainer has approved its latest commit and every review
+conversation is resolved. Fork the repository, push to a branch in your fork, and open a pull request against `main`.
+
 ## How changes are judged
 
 Most decisions in SnapStack are heuristics: what counts as a duplicate, blurry, a screenshot or a highlight. A change
